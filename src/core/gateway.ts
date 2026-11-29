@@ -17,7 +17,7 @@ import { shrinkMessages } from "./shrink";
 import { pickMaxOut } from "./modelLimits";
 import { runToolStep } from "./toolStep";
 import { planBudget, planRetry } from "./retryPlan";
-import { isGoogleEndpoint, sanitizeGoogleBody } from "./googleBody";
+import { isGoogleEndpoint, isGoogleModel, sanitizeGoogleBody } from "./googleBody";
 import { looksLikeCodeDump } from "./codeDump";
 import { resolveTimeouts, humanMs, type TimeoutSettings } from "./timeouts";
 import { cleanMessagesForProvider, describeMessages } from "./bodyClean";
@@ -25,6 +25,7 @@ import { cleanMessagesForProvider, describeMessages } from "./bodyClean";
 /** Потолки токенов в минуту, которые провайдер назвал в ошибке (на модель). */
 const tpmLimits = new Map<string, number>();
 import { anthropicHeaders, isAnthropic, messagesUrl, readAnthropicStream, toAnthropicBody } from "./anthropic";
+import { geminiHeaders, geminiUrl, isGemini, readGeminiStream, toGeminiBody } from "./gemini";
 
 export interface ModelInfo {
   /** Уникальный ключ модели (напр. "sys:deepseek-v4-flash-free" или кастомный). */
@@ -145,7 +146,13 @@ export async function streamChat(
   // dev-прокси нашего backend — ТОЛЬКО для браузерной отладки UI, не для продакшена.
   // normalizeChatUrl гарантирует, что POST уходит именно в /chat/completions (иначе 404).
   const anth = isAnthropic(model.baseUrl);
-  let endpoint = anth ? messagesUrl(model.baseUrl) : normalizeChatUrl(model.baseUrl);
+  // Gemini — родной протокол (как в OpenCode), не OpenAI-слой Google.
+  const gem = !anth && isGemini(model.baseUrl, model.apiModel ?? model.modelName);
+  let endpoint = gem
+    ? geminiUrl(model.baseUrl, apiModelName(model.apiModel ?? model.modelName))
+    : anth
+      ? messagesUrl(model.baseUrl)
+      : normalizeChatUrl(model.baseUrl);
   if (Platform.OS === "web") {
     endpoint = `${config.apiBase}/api/mobile/gw?url=${encodeURIComponent(endpoint)}`;
   }
@@ -161,7 +168,9 @@ export async function streamChat(
   if (eff > 0) {
     payload.reasoning_effort = ["", "low", "medium", "high"][eff];
   }
-  const headers: Record<string, string> = anth
+  const headers: Record<string, string> = gem
+    ? geminiHeaders(model.apiKey)
+    : anth
     ? anthropicHeaders(model.apiKey)
     : {
         "Content-Type": "application/json",
@@ -171,8 +180,18 @@ export async function streamChat(
           "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
         Accept: "text/event-stream",
       };
-  if (!anth && model.apiKey) headers.Authorization = `Bearer ${model.apiKey}`;
-  const wireBody = anth ? toAnthropicBody(payload) : payload;
+  if (!anth && !gem && model.apiKey) headers.Authorization = `Bearer ${model.apiKey}`;
+  const wireBody = gem
+    ? toGeminiBody({
+        messages,
+        tools: [],
+        systemPrompt: model.systemPrompt,
+        maxTokens: opts?.maxTokens ?? 8192,
+        temperature: model.temperature ?? 0.7,
+      })
+    : anth
+      ? toAnthropicBody(payload)
+      : payload;
   if (model.systemPrompt && !messages.some((m) => m.role === "system")) {
     messages = [{ role: "system", content: model.systemPrompt }, ...messages];
   }
@@ -218,6 +237,20 @@ export async function streamChat(
 
     if (resp.body == null) {
       callbacks.onError("empty response body");
+      return;
+    }
+
+    if (gem) {
+      try {
+        const r = await readGeminiStream(resp, {
+          onToken: callbacks.onToken,
+          onThinking: callbacks.onThinking,
+        });
+        callbacks.onDone(r.text);
+      } catch (e: unknown) {
+        if (ctrl.signal.aborted) callbacks.onDone("");
+        else callbacks.onError(e instanceof Error ? e.message : String(e));
+      }
       return;
     }
 
@@ -844,19 +877,28 @@ export async function agentRequest(
   // 400 INVALID_ARGUMENT лечим один раз: чистим пустые части и сиротские
   // вызовы инструментов (Gemini на них отвечает именно этой ошибкой).
   let cleanedOnce = false;
+  let sendTools = true;
+  let invalidStage = 0;
   // Свой контроллер, чтобы рвать запрос по таймауту, не отменяя чужой сигнал.
   const ctrl = new AbortController();
   const relayAbort = () => { try { ctrl.abort(); } catch {} };
   if (signal.aborted) relayAbort();
   else signal.addEventListener("abort", relayAbort);
   const anth = isAnthropic(model.baseUrl);
-  let endpoint = anth ? messagesUrl(model.baseUrl) : normalizeChatUrl(model.baseUrl);
+  const gem = !anth && isGemini(model.baseUrl, model.apiModel ?? model.modelName);
+  let endpoint = gem
+    ? geminiUrl(model.baseUrl, apiModelName(model.apiModel ?? model.modelName))
+    : anth
+      ? messagesUrl(model.baseUrl)
+      : normalizeChatUrl(model.baseUrl);
   if (Platform.OS === "web") {
     endpoint = `${config.apiBase}/api/mobile/gw?url=${encodeURIComponent(endpoint)}`;
   }
   let tpmTries = 0;
   const toolsTokens = Math.ceil(JSON.stringify(tools).length / 3.5);
-  const headers: Record<string, string> = anth
+  const headers: Record<string, string> = gem
+    ? geminiHeaders(model.apiKey)
+    : anth
     ? anthropicHeaders(model.apiKey)
     : {
         "Content-Type": "application/json",
@@ -864,7 +906,7 @@ export async function agentRequest(
           "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
         Accept: "text/event-stream",
       };
-  if (!anth && model.apiKey) headers.Authorization = `Bearer ${model.apiKey}`;
+  if (!anth && !gem && model.apiKey) headers.Authorization = `Bearer ${model.apiKey}`;
   for (let attempt = 0; ; attempt++) {
     // Потолок ответа и бюджет ВХОДА считаем НА КАЖДОЙ попытке. Раньше это
     // делалось один раз: провайдер отвечал «Limit 8000 TPM, Requested 9035»,
@@ -897,14 +939,27 @@ export async function agentRequest(
       stream: true,
       stream_options: { include_usage: true },
     };
-    if (tools.length) payload.tools = tools;
-    if (reqOpts?.toolChoice === "required" && tools.length) payload.tool_choice = "required";
+    if (sendTools && tools.length) payload.tools = tools;
+    if (sendTools && reqOpts?.toolChoice === "required" && tools.length) payload.tool_choice = "required";
 
   // Тело собираем один раз, а под Google — чистим УЖЕ СОБРАННОЕ: иначе
   // сообщения из payload перетирались исходными (с пустыми content) и
   // санитайзер работал впустую.
-  let wireBody: any = anth ? toAnthropicBody({ ...payload, messages }) : { ...payload, messages };
-  if (!anth && isGoogleEndpoint(model.baseUrl)) wireBody = sanitizeGoogleBody(wireBody);
+  let wireBody: any = gem
+    ? toGeminiBody({
+        messages,
+        tools: sendTools ? tools : [],
+        systemPrompt: model.systemPrompt,
+        maxTokens: maxOut,
+        temperature: model.temperature ?? 0.7,
+        toolChoice: reqOpts?.toolChoice,
+      })
+    : anth
+      ? toAnthropicBody({ ...payload, messages })
+      : { ...payload, messages };
+  if (!anth && !gem && (isGoogleEndpoint(model.baseUrl) || isGoogleModel(model.apiModel ?? model.modelName))) {
+    wireBody = sanitizeGoogleBody(wireBody);
+  }
   // headerTimeout (OpenCode: 5 минут) — сколько ждать первые байты.
   let headerExpired = false;
   const headerTimer =
@@ -936,14 +991,24 @@ export async function agentRequest(
     // и говорит. Раньше любой 400 (а Google на кривое тело отвечает просто
     // «Request contains an invalid argument») молча выключал инструменты —
     // агент оставался без рук и присылал код в чат вместо файла.
-    if (resp.status === 400 && /invalid argument|INVALID_ARGUMENT/i.test(body) && !cleanedOnce) {
-      cleanedOnce = true;
+    // 400 INVALID_ARGUMENT — «invalid argument» без места. Лечим по шагам,
+    // отнимая у тела то, что провайдер мог не понять: сначала инструменты,
+    // потом мусор в истории. Что помогло — видно в логе.
+    // 1) сначала чистим историю — инструменты ещё остаются;
+    if (resp.status === 400 && /invalid argument|INVALID_ARGUMENT/i.test(body) && invalidStage === 0) {
+      invalidStage = 1;
       const before = messages.length;
       messages = cleanMessagesForProvider(messages);
-      console.warn(
-        `[gateway] 400 INVALID_ARGUMENT: почистил тело (${before} → ${messages.length} сообщений), повторяю`,
-      );
+      console.warn(`[gateway] 400 INVALID_ARGUMENT: почистил тело (${before} → ${messages.length} сообщений), повторяю`);
       console.warn("[gateway] состав:", describeMessages(messages));
+      continue;
+    }
+    // 2) потом отнимаем инструменты — если провайдер не понял схемы;
+    if (resp.status === 400 && /invalid argument|INVALID_ARGUMENT/i.test(body) && invalidStage === 1 && sendTools) {
+      invalidStage = 2;
+      sendTools = false;
+      reqOpts = { ...reqOpts, toolChoice: "auto" };
+      console.warn("[gateway] 400 INVALID_ARGUMENT: повторяю без инструментов");
       continue;
     }
     if (resp.status === 400 && /tool_choice/i.test(body) && reqOpts?.toolChoice === "required") {
@@ -1013,13 +1078,26 @@ export async function agentRequest(
     throw new Error("empty response body");
   }
 
+  if (gem) {
+    const r = await readGeminiStream(resp, {});
+    return {
+      text: r.text,
+      reasoning: r.reasoning,
+      calls: r.calls,
+      toolsRejected: !sendTools,
+      toolChoiceRejected: rejectedToolChoice,
+      finished: r.finished,
+      usage: r.usage,
+    };
+  }
+
   if (anth) {
     const r = await readAnthropicStream(resp, {});
     return {
       text: r.text,
       reasoning: r.reasoning,
       calls: r.calls.map((c) => ({ id: c.id, name: c.name, arguments: c.args })),
-      toolsRejected: false,
+      toolsRejected: !sendTools,
       toolChoiceRejected: rejectedToolChoice,
       finished: true,
       usage: r.usage,
@@ -1168,7 +1246,7 @@ export async function agentRequest(
   // (net drop / length без [DONE]). finished=false — streamAgentChat не будет исполнять
   // вызовы вслепую, а сделает дозапрос (анти-обрыв). Сам calls оставляем (имя тула
   // полезно для промпта «повтори вызов»); аргументы могли обрезаться на полуслове.
-  return { text: textOut, reasoning, calls, toolsRejected: false, toolChoiceRejected: rejectedToolChoice, finished, usage };
+  return { text: textOut, reasoning, calls, toolsRejected: !sendTools, toolChoiceRejected: rejectedToolChoice, finished, usage };
   }
 }
 

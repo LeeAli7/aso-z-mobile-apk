@@ -98,6 +98,8 @@ P2 / S
 У нас: два слепых дозапроса при обрыве, без различения.
 P1 / M
 
+**I-20b. Нативный протокол Gemini (внедрено 29.11).** OpenCode не ходит в Google через OpenAI-слой: `packages/ai/src/protocols/gemini.ts` говорит с `/v1beta/models/{model}:streamGenerateContent?alt=sse` родным телом — `contents` (user/model), `systemInstruction`, `tools[].functionDeclarations[].parametersJsonSchema`, `toolConfig.functionCallingConfig` (`ANY` = обязательный вызов), `generationConfig`. Схемы прогоняются через `utils/gemini-json-schema.ts` (убрать `$schema`, `required` только по объявленным свойствам, boolean-границы → числа). У нас — `src/core/gemini.ts`, тот же путь; OpenAI-слой Google (`/v1beta/openai`) больше не используется, «invalid argument» ушёл вместе с ним.
+
 **I-20a. Таймауты транспорта (внедрено 28.11).** Как в `packages/core/src/provider.ts` и `aisdk.ts`: `headerTimeout` — 5 минут до первых байт (`DEFAULT_TIMEOUT_MS = 300_000`), `chunkTimeout` — 15 минут тишины между кусками стрима (`DEFAULT_CHUNK_TIMEOUT_MS = 900_000`, DeepSeek просил не меньше). Оба переопределяются на провайдера и отключаются `false`. У нас — `src/core/timeouts.ts` + `agentRequest(..., { timeouts })`, свой контроллер на запрос, рвём с человеческой причиной.
 
 **I-21. Ротация провайдера.** `recovery: "rotate-and-retry-full"` — при отказе транспорта можно уйти на другой маршрут той же модели.

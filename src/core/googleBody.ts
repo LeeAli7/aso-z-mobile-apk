@@ -16,10 +16,18 @@ export function isGoogleEndpoint(baseUrl?: string): boolean {
   return /generativelanguage\.googleapis\.com/i.test(String(baseUrl ?? ""));
 }
 
+/** Gemini может прийти и через свой шлюз/прокси — узнаём по имени модели. */
+export function isGoogleModel(name?: string): boolean {
+  return /gemini/i.test(String(name ?? ""));
+}
+
 export function sanitizeGoogleBody<T extends Record<string, any>>(body: T): T {
   const out: Record<string, any> = { ...body };
   delete out.stream_options;
   delete out.parallel_tool_calls;
+  // OpenAI-слой Google принимает только auto/none/конкретную функцию;
+  // «обязательный» вызов он валит тем же INVALID_ARGUMENT.
+  if (out.tool_choice === "required") delete out.tool_choice;
   if (Array.isArray(out.messages)) {
     out.messages = out.messages.map((m: any) => {
       if (!m || typeof m !== "object") return m;
