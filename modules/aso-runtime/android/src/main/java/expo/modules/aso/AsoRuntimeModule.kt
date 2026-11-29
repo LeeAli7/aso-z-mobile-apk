@@ -328,6 +328,15 @@ class AsoRuntimeModule : Module() {
             }
         }
 
+        // Держать процесс живым, пока агент работает (уведомление «Агент Aso активен»).
+        // Ставится на время хода и снимается, когда ход закончился: idle-приложение
+        // Android может усыплять, работающее — нет.
+        Function("keepAlive") { on: Boolean ->
+            val ctx = context()
+            if (on) AsoRuntimeService.start(ctx) else AsoRuntimeService.stop(ctx)
+            true
+        }
+
         // Текущий режим среды (без запуска команд): "proot" | "bootstrap" | "toybox" | "unknown".
         // Используется UI, чтобы показать, почему команды идут через toybox (SELinux).
         Function("getRuntimeMode") {

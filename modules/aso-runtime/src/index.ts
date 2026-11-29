@@ -34,6 +34,8 @@ export interface AsoRuntimeNative {
   openNotificationSettings?(): Promise<boolean>;
   resetBootstrap?(): Promise<boolean>;
   getRuntimeMode?(): string;
+  /** Foreground-служба: держать процесс живым, пока идёт работа агента. */
+  keepAlive?(on: boolean): boolean;
 }
 
 type AsoRuntimeEvents = {
@@ -132,4 +134,21 @@ export function onOutput(listener: (e: OutputEvent) => void): EventSubscription 
 
 export function onExit(listener: (e: ExitEvent) => void): EventSubscription {
   return requireNative().addListener("onExit", listener);
+}
+/**
+ * Держать процесс живым на время работы агента.
+ *
+ * Android замораживает JS, когда приложение в фоне, и открытый HTTP-поток
+ * умирает вместе с ним. Foreground-служба (уведомление «Агент Aso активен»)
+ * не даёт системе усыпить процесс, пока идёт ход: ответ, размышления и
+ * цепочка инструментов продолжаются, даже если пользователь свернул Aso.
+ * Когда работы нет — службу гасим, чтобы не висело уведомление и не жрало
+ * батарею. На web/iOS — no-op.
+ */
+export function keepAlive(on: boolean): void {
+  try {
+    native?.keepAlive?.(on);
+  } catch {
+    /* служба не критична: без неё работа идёт, просто может уснуть в фоне */
+  }
 }

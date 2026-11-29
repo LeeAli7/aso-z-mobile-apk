@@ -51,6 +51,7 @@ import { registerBg, unregisterBg } from "../core/background";
 import { claimDueJobs, setJobResult } from "../core/cron";
 import { runSelfReview } from "../core/selfImprove";
 import { DrawerLineArt } from "../components/DrawerLineArt";
+import { keepAlive } from "../../modules/aso-runtime/src";
 import { BgIndicator } from "../components/BgTasksSheet";
 import { BgTasksPopover, type PopoverTask } from "../components/BgTasksPopover";
 import { renderMarkdown, inlineFormulaText } from "../components/Markdown";
@@ -176,35 +177,11 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     return true;
   };
 
-  // Вернулись из фона. Мобильный случай, которого у OpenCode нет: у них агент
-  // живёт в серверном процессе и переживает отключение клиента, у нас — в
-  // процессе приложения, и ОС может прибить сокет. Если, пока нас не было,
-  // не пришло НИ ОДНОГО события (а отсутствовали мы дольше 3 с), соединение
-  // мертво: рвём и говорим причину, вместо вечного «отправлено».
-  useEffect(() => {
-    let bgAt = 0;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const sub = AppState.addEventListener("change", (st) => {
-      if (st === "background" || st === "inactive") { bgAt = Date.now(); return; }
-      if (st !== "active" || !bgAt) return;
-      const away = Date.now() - bgAt;
-      bgAt = 0;
-      if (away < 3000) return;
-      // 3 с форы: события, доставленные пока мы спали, должны успеть дойти
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        const now = Date.now();
-        for (const id of Object.keys(streamingRef.current)) {
-          if (!streamingRef.current[id]) continue;
-          if (toolBusyRef.current[id]) continue;
-          if (now - (lastBeatRef.current[id] ?? 0) < 3000) continue;
-          stallReasonRef.current[id] = t("stalled_error");
-          try { runStateRef.current[id]?.ctrl?.abort(); } catch {}
-        }
-      }, 3000);
-    });
-    return () => { sub.remove(); if (timer) clearTimeout(timer); };
-  }, [t]);
+  // Фон. Раньше здесь был сторож: вернулись из фона, 3 с без событий → рвём
+  // запрос. Это и убивало здоровые ходы: модель думает молча, а мы уже
+  // обрывали соединение. Теперь процесс на время работы держит foreground-
+  // служба (см. эффект ниже), а мёртвый сокет ловят таймауты заголовков и
+  // чанков из core/timeouts.ts — они не зависят от того, спит приложение или нет.
   const markStreaming = (sid: string, on: boolean) => {
     streamingRef.current[sid] = on;
     if (on) beat(sid);
@@ -272,6 +249,17 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const [bgOpen, setBgOpen] = useState(false);
   const [bgTasks, setBgTasks] = useState<PopoverTask[]>([]);
   const [bgCount, setBgCount] = useState(0);
+
+  // Держим процесс живым ровно пока идёт работа: ход агента или фоновая
+  // задача. Android не может усыпить приложение с foreground-службой, поэтому
+  // ответ и цепочка инструментов не рвутся, когда Aso свернули. Как только
+  // работы нет — службу гасим, и приложение спокойно спит.
+  useEffect(() => {
+    const runs = Object.values(streamingSessions).filter(Boolean).length;
+    const busy = runs + bgCount;
+    keepAlive(busy > 0);
+  }, [streamingSessions, bgCount]);
+
   // Прямоугольники кнопок в координатах экрана: окна растут ИЗ них, поэтому
   // кнопка не остаётся висеть «под окном» — она же и превращается в окно.
   const pillRef = useRef<View>(null);
