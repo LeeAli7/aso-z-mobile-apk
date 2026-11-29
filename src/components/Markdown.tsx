@@ -228,7 +228,10 @@ function renderInline(text: string, theme: any, keyPrefix: string): React.ReactN
 /* ── Код-блок (Kimi-стиль: шапка с языком + копировать + wrap, подсветка) ── */
 
 function CodeBlock({ code, lang, theme }: { code: string; lang: string; theme: any }) {
-  const [wrapped, setWrapped] = useState(false);
+  // true — строки переносятся (по умолчанию, как раньше);
+  // false — длинные строки едут вбок. Раньше кнопка меняла флаг, который
+  // нигде не читался, поэтому «не работала».
+  const [wrapped, setWrapped] = useState(true);
   const tokens = useMemo(() => tokenize(code), [code]);
   return (
     <View style={{ marginVertical: 6, borderRadius: 20, overflow: "hidden", backgroundColor: theme.codeBg }}>
@@ -253,13 +256,29 @@ function CodeBlock({ code, lang, theme }: { code: string; lang: string; theme: a
           </Pressable>
         </View>
       </View>
-      <Text selectable style={{ color: theme.codeText, fontFamily: fonts.mono, fontSize: 12, lineHeight: 17, padding: 10 }}>
-        {tokens.map((t, i) => (
-          <Text key={i} style={{ color: t.color, fontFamily: fonts.mono, fontSize: 12 }}>
-            {t.text}
+      {wrapped ? (
+        <Text selectable style={{ color: theme.codeText, fontFamily: fonts.mono, fontSize: 12, lineHeight: 17, padding: 10 }}>
+          {tokens.map((t, i) => (
+            <Text key={i} style={{ color: t.color, fontFamily: fonts.mono, fontSize: 12 }}>
+              {t.text}
+            </Text>
+          ))}
+        </Text>
+      ) : (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ padding: 10 }}
+        >
+          <Text selectable style={{ color: theme.codeText, fontFamily: fonts.mono, fontSize: 12, lineHeight: 17 }}>
+            {tokens.map((t, i) => (
+              <Text key={i} style={{ color: t.color, fontFamily: fonts.mono, fontSize: 12 }}>
+                {t.text}
+              </Text>
+            ))}
           </Text>
-        ))}
-      </Text>
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -500,9 +519,14 @@ function TableNode({ rows, theme, uid }: { rows: string[][]; theme: any; uid: st
 
 /* ── Компонент ── */
 
-export function RichMarkdown({ content }: { content: string }) {
+export function RichMarkdown({ content, streaming }: { content: string; streaming?: boolean }) {
   const { theme } = useApp();
   const nodes = useMemo(() => {
+    // Пока текст течёт — не парсим markdown вообще. Разбор всего ответа на
+    // каждом кадре (таблицы, подсветка кода, инлайн-формулы) и был тем самым
+    // «лагом на слабом устройстве»: O(длина) работы 18 раз в секунду.
+    // Как только поток закончился — обычный полный рендер.
+    if (streaming) return [];
     const src = content ?? "";
     if (!src) return [];
     const lines = src.split("\n");
@@ -646,12 +670,19 @@ export function RichMarkdown({ content }: { content: string }) {
       i++;
     }
     return out;
-  }, [content, theme]);
+  }, [content, theme, streaming]);
 
+  if (streaming) {
+    return (
+      <Text selectable style={{ color: theme.text, fontSize: 14, lineHeight: 20 }}>
+        {content ?? ""}
+      </Text>
+    );
+  }
   return <View>{nodes}</View>;
 }
 
 /** Обратная совместимость: функция-обёртка. */
-export function renderMarkdown(content: string | null | undefined, theme: any): React.ReactNode {
-  return <RichMarkdown content={content ?? ""} />;
+export function renderMarkdown(content: string | null | undefined, theme: any, streaming?: boolean): React.ReactNode {
+  return <RichMarkdown content={content ?? ""} streaming={streaming} />;
 }

@@ -1325,7 +1325,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           if (!anchored) scrollBottom();
         };
         const nowTok = Date.now();
-        if (nowTok - agentTokAt >= 55) {
+        // 30 кадров/с: текст теперь рисуется без разбора markdown, поэтому
+        // чаще — плавнее, а не «кусками».
+        if (nowTok - agentTokAt >= 33) {
           agentTokAt = nowTok;
           paintText();
         } else if (!agentTokTimer) {
@@ -1333,7 +1335,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             agentTokTimer = null;
             agentTokAt = Date.now();
             paintText();
-          }, 55);
+          }, 33);
         }
         // fallback (plain-путь): агент написал [FILE:]/[CMD:] текстом — карточка как в Kimi
         if (proj) {
@@ -2155,6 +2157,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           nestedScrollEnabled
           data={chainGroups}
           keyExtractor={(g) => g.id}
+          showsVerticalScrollIndicator={false}
           ListFooterComponent={
             waitingFirst ? (
               <View
@@ -3018,7 +3021,7 @@ function Bubble({ msg, theme, onCopy, onShare, onEdit, onLongPress, showActions,
               <Text style={{ color: theme.danger, fontSize: 13 }}>{msg.error}</Text>
             </View>
           ) : null}
-          {renderMarkdown(msg.content, theme)}
+          {renderMarkdown(msg.content, theme, !!msg.streaming)}
         </View>
       )}
       </Pressable>

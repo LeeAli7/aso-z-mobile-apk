@@ -38,7 +38,9 @@ import { fonts } from "../theme/tokens";
 function RowIn({ index, children }: { index: number; children: React.ReactNode }) {
   const p = useSharedValue(0);
   useEffect(() => {
-    p.value = withDelay(index * 22, withTiming(1, { duration: 220, easing: REasing.out(REasing.cubic) }));
+    // Каскад только для первых рядов: при 50 сессиях последняя ждала больше
+    // секунды, и панель открывалась «вяло». Дальше — без задержки.
+    p.value = withDelay(Math.min(index, 8) * 16, withTiming(1, { duration: 170, easing: REasing.out(REasing.cubic) }));
   }, [index, p]);
   const st = useAnimatedStyle(() => ({
     opacity: p.value,

@@ -73,7 +73,13 @@ export async function getToolDefsGated(): Promise<Array<{ type: "function"; func
   try {
     const { enabledTools } = await import("./toolsets");
     const allowed = new Set(await enabledTools());
-    return all.filter((t) => allowed.has((t.function as { name: string }).name));
+    // rename_session не должен пропадать из-за выключенного набора «память»:
+    // агент обязан называть чат первым действием, иначе сессии безымянные.
+    const always = new Set(["rename_session"]);
+    return all.filter((t) => {
+      const n = (t.function as { name: string }).name;
+      return always.has(n) || allowed.has(n);
+    });
   } catch {
     return all;
   }
