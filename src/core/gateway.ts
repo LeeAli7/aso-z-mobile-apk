@@ -162,6 +162,15 @@ export async function streamChat(
   if (Platform.OS === "web") {
     endpoint = `${config.apiBase}/api/mobile/gw?url=${encodeURIComponent(endpoint)}`;
   }
+  // Чистим историю ВСЕГДА, не только после 400: оборванный вызов инструмента
+  // (прервали ход, ушли в фон, ошибка сети) оставляет assistant.tool_calls без
+  // ответа tool — и следующий запрос провайдер отвергает целиком. DeepSeek
+  // отвечает прямо: «tool_call_id did not have response messages».
+  const fixedMsgs = cleanMessagesForProvider(messages as any[]);
+  if (fixedMsgs.length !== (messages as any[]).length) {
+    console.warn("[gateway] история почищена:", (messages as any[]).length, "→", fixedMsgs.length);
+    messages = fixedMsgs as typeof messages;
+  }
   const payload: Record<string, unknown> = {
     model: resolveModelId(model),
     messages,
@@ -944,6 +953,12 @@ export async function agentRequest(
     if (budget.historyBudget) {
       // бюджет — в токенах, shrinkMessages ждёт токены
       messages = shrinkMessages(messages, budget.historyBudget);
+    }
+    // Та же чистка, что и в streamChat: висячий tool_call ломает весь запрос.
+    const fixedMsgs = cleanMessagesForProvider(messages as any[]);
+    if (fixedMsgs.length !== (messages as any[]).length) {
+      console.warn("[gateway] история почищена:", (messages as any[]).length, "→", fixedMsgs.length);
+      messages = fixedMsgs as typeof messages;
     }
     const payload: Record<string, unknown> = {
       model: resolveModelId(model),
