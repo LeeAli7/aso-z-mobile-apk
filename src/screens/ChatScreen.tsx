@@ -727,6 +727,13 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     return o;
   }, [state.sessions, streamingSessions]);
   const model = allModels.find((m) => m.modelName === active?.modelId) ?? allModels[0];
+  // У сессии нет модели (новый чат, старая запись) — привязываем первую
+  // доступную и СОХРАНЯЕМ. Иначе после перезапуска модель «выбрана» только
+  // на экране, а в сессии её нет, и запрос уходит без модели.
+  useEffect(() => {
+    if (!active || active.modelId || !allModels.length) return;
+    dispatch({ type: "UPDATE_SESSION", sessionId: active.id, patch: { modelId: allModels[0].modelName } });
+  }, [active?.id, active?.modelId, allModels.length]);
   // Рассуждение и контекст — свои у каждой модели, живут в AsyncStorage.
   const [prefs, setPrefs] = useState<ModelPrefs>(DEFAULT_PREFS);
   useEffect(() => {
@@ -1151,10 +1158,18 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       setText("");
 
       if (!model) {
-        // встроенные модели удалены: пока своя не добавлена — отвечаем в чате
+        // Разные причины — разные слова. Раньше и «ещё грузится», и «моделей нет
+        // вообще» получали одно и то же «нет модели», хотя модель была выбрана.
+        const stillLoading = allModels.length === 0 && !!active?.modelId;
         dispatch({
           type: "ADD_MSG", sessionId: sid,
-          msg: { id: genId(), role: "assistant", content: "Нет подключённой модели — добавьте свою в Настройки → Провайдеры." },
+          msg: {
+            id: genId(),
+            role: "assistant",
+            content: stillLoading
+              ? "Модели ещё загружаются — отправь ещё раз через секунду."
+              : "Нет подключённой модели — добавьте свою в Настройки → Провайдеры.",
+          },
         });
         return;
       }

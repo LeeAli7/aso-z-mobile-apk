@@ -7,7 +7,7 @@
  */
 import { ENCRYPTED_PROVIDERS } from "../config/encrypted";
 import { decrypt } from "./crypto";
-import { apiModelName, normalizeChatUrl } from "./url";
+import { apiModelName, normalizeChatUrl, resolveModelId } from "./url";
 import { Platform } from "react-native";
 import { config } from "./env";
 import { executeTool, isKnownTool, toolNames } from "./tools";
@@ -133,7 +133,11 @@ export async function streamChat(
   signal?: AbortSignal,
   opts?: ChatOpts,
 ): Promise<void> {
-  // Объединяем внешний signal (кнопка «Стоп») — БЕЗ авто-таймаута: пользователь сам
+  if (!resolveModelId(model)) {
+    callbacks.onError("Модель не выбрана — открой окно модели и выбери её");
+    return;
+  }
+  // Объединяем внешний сигнал (кнопка «Стоп») — БЕЗ авто-таймаута: пользователь сам
   // останавливает, когда захочет (раньше 180 с обрывали длинные reasoning-ответы).
   const ctrl = new AbortController();
   if (signal) {
@@ -157,7 +161,7 @@ export async function streamChat(
     endpoint = `${config.apiBase}/api/mobile/gw?url=${encodeURIComponent(endpoint)}`;
   }
   const payload: Record<string, unknown> = {
-    model: apiModelName(model.apiModel ?? model.modelName),
+    model: resolveModelId(model),
     messages,
     temperature: model.temperature ?? 0.7,
     max_tokens: opts?.maxTokens ?? 8192,
@@ -230,7 +234,7 @@ export async function streamChat(
         continue;
       }
       // чтобы причина 400 была видна в Metro, а не только в баннере
-      console.warn("[gateway] запрос отклонён:", raw);
+      console.warn("[gateway] запрос отклонён:", raw, "|", endpoint, "| модель:", resolveModelId(model));
       callbacks.onError(raw);
       return;
     }
@@ -870,6 +874,11 @@ export async function agentRequest(
   signal: AbortSignal,
   opts?: { timeouts?: TimeoutSettings; toolChoice?: "auto" | "required" },
 ): Promise<AgentRequestResult> {
+  // Без id модели запрос бессмысленен: провайдер ответит «модель не выбрана»,
+  // и это выглядит как ошибка приложения. Ловим ДО сети.
+  if (!resolveModelId(model)) {
+    throw new Error("Модель не выбрана — открой окно модели и выбери её");
+  }
   // Таймауты — как в OpenCode: 5 минут до первых байт, 15 минут тишины в стриме.
   const tmo = resolveTimeouts(opts?.timeouts);
   let reqOpts = opts;
@@ -935,7 +944,7 @@ export async function agentRequest(
       messages = shrinkMessages(messages, budget.historyBudget);
     }
     const payload: Record<string, unknown> = {
-      model: apiModelName(model.apiModel ?? model.modelName),
+      model: resolveModelId(model),
       messages,
       temperature: model.temperature ?? 0.7,
       max_tokens: maxOut,
@@ -1076,7 +1085,7 @@ export async function agentRequest(
       await new Promise((r) => setTimeout(r, plan.waitMs));
       continue;
     }
-    console.warn("[gateway] запрос отклонён:", raw);
+    console.warn("[gateway] запрос отклонён:", raw, "|", endpoint, "| модель:", resolveModelId(model));
     if (resp.status === 400) {
       // Google не говорит, что именно не так. Пишем в лог тело (без ключей —
       // они в заголовках), чтобы причина была видна, а не угадывалась.

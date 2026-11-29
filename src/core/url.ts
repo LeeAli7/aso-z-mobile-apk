@@ -60,6 +60,22 @@ export function baseProviderUrl(endpoint: string): string {
  * вместе с префиксом и методом: `models/gemini-2.5-pro:generateContent`.
  * В теле должно быть чистое `gemini-2.5-pro`.
  */
+/**
+ * id модели для тела запроса.
+ *
+ * У своих провайдеров `modelName` = `p_xxxx:имя`, а настоящее имя — в `apiModel`.
+ * Если `apiModel` пустой (старая запись, миграция, ручное редактирование),
+ * раньше уходила ПУСТАЯ строка — провайдер отвечал «модель не выбрана», хотя в
+ * интерфейсе она выбрана. Теперь имя достаём из `modelName`.
+ */
+export function resolveModelId(m: { apiModel?: string; modelName?: string } | null | undefined): string {
+  const api = String(m?.apiModel ?? "").trim();
+  if (api) return apiModelName(api);
+  const name = String(m?.modelName ?? "").trim();
+  const tagged = name.match(/^(p_[a-z0-9]+|[a-f0-9]{12,32}):(.+)$/i);
+  return apiModelName(tagged ? tagged[2] : name);
+}
+
 export function apiModelName(name: string): string {
   let s = String(name || "").trim();
   s = s.replace(/^models\//i, "");
