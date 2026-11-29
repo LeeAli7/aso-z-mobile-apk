@@ -318,11 +318,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               // streaming (блокировал ввод). Приводим к валидному виду.
               for (const s of sessions) {
                 if (!Array.isArray(s.messages)) s.messages = [];
+                const wasStreaming = s.messages.some((m: any) => m?.streaming);
                 s.messages = s.messages.map((m, i) => ({
                   ...m,
                   id: m.id || `${s.id}-${i}`,
                   ...(m.streaming ? { streaming: false } : null),
                 }));
+                // Ход оборвался перезапуском приложения (ОС убила процесс в фоне).
+                // Раньше флаг просто снимался: в чате оставался обрубок ответа
+                // без ошибки и без кнопки повтора — «задача не идёт, тишина».
+                if (wasStreaming) {
+                  for (let i = s.messages.length - 1; i >= 0; i--) {
+                    const m: any = s.messages[i];
+                    if (m.role === "user") {
+                      if (!m.failed) m.failed = true;
+                      break;
+                    }
+                  }
+                }
               }
               dispatch({ type: "SET_SESSIONS", sessions });
               const savedActive = activeRaw && sessions.some((s) => s.id === activeRaw)

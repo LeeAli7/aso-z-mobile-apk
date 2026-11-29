@@ -161,7 +161,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     // минуты: иначе первое же сообщение после сбоя просто не отправится.
     const noCtrl = !run?.ctrl || run.ctrl.signal.aborted;
     if ((noCtrl && last && Date.now() - last > 5_000) || (last && Date.now() - last > STREAM_STALE_MS)) {
-      // три минуты ни одного события — это не работа, а мёртвый флаг
+      // три минуты ни одного события — это не работа, а мёртвый флаг.
+      // Причину кладём заранее: иначе ход обрывается молча, без плашки.
+      stallReasonRef.current[sid] = t("stalled_error");
       streamingRef.current[sid] = false;
       const r = runStateRef.current[sid];
       if (r) {
