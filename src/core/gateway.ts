@@ -20,6 +20,7 @@ import { planBudget, planRetry } from "./retryPlan";
 import { isGoogleEndpoint, sanitizeGoogleBody } from "./googleBody";
 import { looksLikeCodeDump } from "./codeDump";
 import { resolveTimeouts, humanMs, type TimeoutSettings } from "./timeouts";
+import { cleanMessagesForProvider, describeMessages } from "./bodyClean";
 
 /** Потолки токенов в минуту, которые провайдер назвал в ошибке (на модель). */
 const tpmLimits = new Map<string, number>();
@@ -840,6 +841,9 @@ export async function agentRequest(
   const tmo = resolveTimeouts(opts?.timeouts);
   let reqOpts = opts;
   let rejectedToolChoice = false;
+  // 400 INVALID_ARGUMENT лечим один раз: чистим пустые части и сиротские
+  // вызовы инструментов (Gemini на них отвечает именно этой ошибкой).
+  let cleanedOnce = false;
   // Свой контроллер, чтобы рвать запрос по таймауту, не отменяя чужой сигнал.
   const ctrl = new AbortController();
   const relayAbort = () => { try { ctrl.abort(); } catch {} };
@@ -932,6 +936,16 @@ export async function agentRequest(
     // и говорит. Раньше любой 400 (а Google на кривое тело отвечает просто
     // «Request contains an invalid argument») молча выключал инструменты —
     // агент оставался без рук и присылал код в чат вместо файла.
+    if (resp.status === 400 && /invalid argument|INVALID_ARGUMENT/i.test(body) && !cleanedOnce) {
+      cleanedOnce = true;
+      const before = messages.length;
+      messages = cleanMessagesForProvider(messages);
+      console.warn(
+        `[gateway] 400 INVALID_ARGUMENT: почистил тело (${before} → ${messages.length} сообщений), повторяю`,
+      );
+      console.warn("[gateway] состав:", describeMessages(messages));
+      continue;
+    }
     if (resp.status === 400 && /tool_choice/i.test(body) && reqOpts?.toolChoice === "required") {
       // Провайдер не умеет «обязательный» вызов — повторяем без принуждения и
       // говорим вызывающему, чтобы он больше не просил required.
@@ -986,6 +1000,7 @@ export async function agentRequest(
       try {
         const peek = JSON.stringify(wireBody);
         console.warn("[gateway] 400 body:", peek.length > 1500 ? peek.slice(0, 1500) + "…" : peek);
+        console.warn("[gateway] состав:", describeMessages(messages));
       } catch {}
     }
     throw new Error(plan.error);
