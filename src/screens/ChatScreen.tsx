@@ -51,7 +51,7 @@ import { registerBg, unregisterBg } from "../core/background";
 import { claimDueJobs, setJobResult } from "../core/cron";
 import { runSelfReview } from "../core/selfImprove";
 import { DrawerLineArt } from "../components/DrawerLineArt";
-import { keepAlive } from "../../modules/aso-runtime/src";
+import { wake } from "../core/keepAlive";
 import { BgIndicator } from "../components/BgTasksSheet";
 import { BgTasksPopover, type PopoverTask } from "../components/BgTasksPopover";
 import { renderMarkdown, inlineFormulaText } from "../components/Markdown";
@@ -250,15 +250,11 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const [bgTasks, setBgTasks] = useState<PopoverTask[]>([]);
   const [bgCount, setBgCount] = useState(0);
 
-  // Держим процесс живым ровно пока идёт работа: ход агента или фоновая
-  // задача. Android не может усыпить приложение с foreground-службой, поэтому
-  // ответ и цепочка инструментов не рвутся, когда Aso свернули. Как только
-  // работы нет — службу гасим, и приложение спокойно спит.
+  // Фоновые задачи держат процесс живым. Ходы агента ставят свою метку сами
+  // (в streamAgentChat/streamChat), поэтому здесь только счётчик фона.
   useEffect(() => {
-    const runs = Object.values(streamingSessions).filter(Boolean).length;
-    const busy = runs + bgCount;
-    keepAlive(busy > 0);
-  }, [streamingSessions, bgCount]);
+    wake("bg", bgCount > 0);
+  }, [bgCount]);
 
   // Прямоугольники кнопок в координатах экрана: окна растут ИЗ них, поэтому
   // кнопка не остаётся висеть «под окном» — она же и превращается в окно.

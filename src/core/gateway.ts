@@ -21,6 +21,7 @@ import { isGoogleEndpoint, isGoogleModel, sanitizeGoogleBody } from "./googleBod
 import { looksLikeCodeDump } from "./codeDump";
 import { resolveTimeouts, humanMs, type TimeoutSettings } from "./timeouts";
 import { cleanMessagesForProvider, describeMessages } from "./bodyClean";
+import { wake, wakeKey } from "./keepAlive";
 
 /** Потолки токенов в минуту, которые провайдер назвал в ошибке (на модель). */
 const tpmLimits = new Map<string, number>();
@@ -128,7 +129,7 @@ export function recentlyRateLimited(ms = 45_000): boolean {
   return last429At > 0 && Date.now() - last429At < ms;
 }
 
-export async function streamChat(
+async function streamChatInner(
   model: ModelInfo,
   messages: ChatMessage[],
   callbacks: StreamCallbacks,
@@ -528,7 +529,7 @@ export interface AgentRequestResult {
 }
 
 
-export async function streamAgentChat(
+async function streamAgentChatInner(
   model: ModelInfo,
   initialMessages: ChatMessage[],
   tools: { type: "function"; function: unknown }[],
@@ -1386,4 +1387,34 @@ function extractFromThinking(thinking: string): string {
   // последний абзац как ответ
   const paras = thinking.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
   return paras.length ? paras[paras.length - 1].slice(0, 4000) : thinking.slice(0, 4000);
+}
+/* ── Обёртки «не спать, пока идёт работа» ────────────────────────────────── */
+
+/**
+ * Любой ход агента (чат, расписание, делегирование) держит foreground-службу,
+ * пока не закончится. Android не усыпит приложение посреди ответа, даже если
+ * пользователь свернул Aso, — цепочка инструментов не оборвётся.
+ */
+export async function streamChat(
+  ...args: Parameters<typeof streamChatInner>
+): Promise<void> {
+  const key = wakeKey("chat");
+  wake(key, true);
+  try {
+    return await streamChatInner(...args);
+  } finally {
+    wake(key, false);
+  }
+}
+
+export async function streamAgentChat(
+  ...args: Parameters<typeof streamAgentChatInner>
+): Promise<void> {
+  const key = wakeKey("agent");
+  wake(key, true);
+  try {
+    return await streamAgentChatInner(...args);
+  } finally {
+    wake(key, false);
+  }
 }
