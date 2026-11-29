@@ -63,6 +63,9 @@ export function baseProviderUrl(endpoint: string): string {
 export function apiModelName(name: string): string {
   let s = String(name || "").trim();
   s = s.replace(/^models\//i, "");
-  s = s.replace(/:\w+$/, "");
+  // Срезаем ТОЛЬКО метод Google. Раньше резался любой `:хвост` — и модели
+  // вида `vendor/model:free` уезжали провайдеру без `:free`, он отвечал
+  // «нет такой модели», хотя модель рабочая.
+  s = s.replace(/:(generateContent|streamGenerateContent|countTokens|embedContent)$/i, "");
   return s;
 }

@@ -17,11 +17,17 @@
 
 type Any = any;
 
-/** Google-эндпоинт: по хосту или по имени модели (Gemini через прокси). */
-export function isGemini(baseUrl: string, modelName?: string): boolean {
+/**
+ * Родной протокол — ТОЛЬКО когда запрос идёт прямо в Google.
+ *
+ * По имени модели определять нельзя: за прокси (OpenAI-совместимым) живут те
+ * же gemini-модели, и путь `/models/{m}:streamGenerateContent` там просто не
+ * существует — провайдер отвечает 404 «нет такой модели». Ровно так модели,
+ * которые работали, начали «пропадать».
+ */
+export function isGemini(baseUrl: string): boolean {
   const u = String(baseUrl || "").toLowerCase();
-  if (u.includes("generativelanguage.googleapis.com") || u.includes("aiplatform.googleapis.com")) return true;
-  return /gemini/i.test(String(modelName ?? ""));
+  return u.includes("generativelanguage.googleapis.com") || u.includes("aiplatform.googleapis.com");
 }
 
 /** Базовый адрес v1beta без хвостов `/openai`, `/v1beta/...`. */

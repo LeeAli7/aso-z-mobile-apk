@@ -147,7 +147,7 @@ export async function streamChat(
   // normalizeChatUrl гарантирует, что POST уходит именно в /chat/completions (иначе 404).
   const anth = isAnthropic(model.baseUrl);
   // Gemini — родной протокол (как в OpenCode), не OpenAI-слой Google.
-  const gem = !anth && isGemini(model.baseUrl, model.apiModel ?? model.modelName);
+  const gem = !anth && isGemini(model.baseUrl);
   let endpoint = gem
     ? geminiUrl(model.baseUrl, apiModelName(model.apiModel ?? model.modelName))
     : anth
@@ -885,12 +885,15 @@ export async function agentRequest(
   if (signal.aborted) relayAbort();
   else signal.addEventListener("abort", relayAbort);
   const anth = isAnthropic(model.baseUrl);
-  const gem = !anth && isGemini(model.baseUrl, model.apiModel ?? model.modelName);
-  let endpoint = gem
-    ? geminiUrl(model.baseUrl, apiModelName(model.apiModel ?? model.modelName))
-    : anth
-      ? messagesUrl(model.baseUrl)
-      : normalizeChatUrl(model.baseUrl);
+  let gem = !anth && isGemini(model.baseUrl);
+  let gemFallbackDone = false;
+  const buildEndpoint = () =>
+    gem
+      ? geminiUrl(model.baseUrl, apiModelName(model.apiModel ?? model.modelName))
+      : anth
+        ? messagesUrl(model.baseUrl)
+        : normalizeChatUrl(model.baseUrl);
+  let endpoint = buildEndpoint();
   if (Platform.OS === "web") {
     endpoint = `${config.apiBase}/api/mobile/gw?url=${encodeURIComponent(endpoint)}`;
   }
@@ -987,6 +990,21 @@ export async function agentRequest(
   if (!resp.ok) {
     let body = "";
     try { body = await resp.text(); } catch {}
+    // Родной Gemini-эндпоинт мог не существовать (прокси, зеркало, шлюз):
+    // тогда один раз пробуем OpenAI-совместимый путь, а не показываем
+    // «провайдер не знает такую модель» на рабочей модели.
+    if (gem && !gemFallbackDone && (resp.status === 404 || resp.status === 405 || resp.status === 501)) {
+      gemFallbackDone = true;
+      gem = false;
+      endpoint = buildEndpoint();
+      if (Platform.OS === "web") {
+        endpoint = `${config.apiBase}/api/mobile/gw?url=${encodeURIComponent(endpoint)}`;
+      }
+      delete headers["x-goog-api-key"];
+      if (model.apiKey) headers.Authorization = `Bearer ${model.apiKey}`;
+      console.warn("[gateway] родной Gemini-путь недоступен — повторяю через OpenAI-совместимый слой");
+      continue;
+    }
     // 400 с инструментами = «провайдер не умеет tools» ТОЛЬКО если он про них
     // и говорит. Раньше любой 400 (а Google на кривое тело отвечает просто
     // «Request contains an invalid argument») молча выключал инструменты —
