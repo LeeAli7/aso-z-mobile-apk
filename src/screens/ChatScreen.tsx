@@ -46,7 +46,7 @@ import { buildAttachmentParts } from "../core/attachments";
 import { sanitizeToolHistory } from "../core/history";
 import { suggestSessionTitle } from "../core/sessionTitle";
 import { setSessionTitleSink } from "../core/tools";
-import { getToolDefsGated } from "../core/tools";
+import { getToolDefs, getToolDefsGated } from "../core/tools";
 import { registerBg, unregisterBg } from "../core/background";
 import { claimDueJobs, setJobResult } from "../core/cron";
 import { runSelfReview } from "../core/selfImprove";
@@ -1527,7 +1527,10 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       // результат возвращается модели, цикл до финального ответа.
       // ── Путь Б (web/dev или провайдер без tools): обычный стрим + текстовые [CMD:].
       // гейт тулсетов: выключенные в настройках инструменты модель больше не видит
-      const toolDefs = await getToolDefsGated();
+      const gatedDefs = await getToolDefsGated();
+      // Если тулсеты почему-то не отдали ни одного инструмента — не остаёмся
+      // без рук (модель сразу начнёт присылать код текстом), берём все.
+      const toolDefs = gatedDefs.length ? gatedDefs : getToolDefs();
       // Диагностика: по этой строке видно, дали ли модели инструменты вообще.
       console.log(
         `[chat] ход: ${model.modelName} | инструментов: ${toolDefs.length} | рантайм: ${runtimeAvailable()}`,

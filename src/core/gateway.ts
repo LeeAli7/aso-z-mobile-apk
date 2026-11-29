@@ -471,6 +471,7 @@ export interface AgentRequestResult {
   calls: AgentToolCall[];
   /** Провайдер отверг tools (400) — повторить запрос без них. */
   toolsRejected: boolean;
+  toolChoiceRejected?: boolean;
   /** Стрим завершился штатно ([DONE] или finish_reason stop/tool_calls). */
   finished?: boolean;
   /** Usage из SSE (если провайдер прислал) — для учёта токенов. */
@@ -540,6 +541,9 @@ export async function streamAgentChat(
   // Детектор зацикливания: подпись вызовов шага и сколько раз она повторилась.
   let lastSig = "";
   let repeatCount = 0;
+  // «модель вывалила файл текстом» → следующий запрос требует вызов инструмента
+  let forceTool = false;
+  let toolChoiceRejected = false;
   let compressionOn = true;
   let compressionRatio = 1;
   try {
@@ -553,7 +557,10 @@ export async function streamAgentChat(
     if (compressionOn) messages = compressContext(messages, compressionRatio);
     let r: AgentRequestResult;
     try {
-      r = await agentRequest(model, messages, toolsEnabled ? tools : [], ctrl.signal);
+      r = await agentRequest(model, messages, toolsEnabled ? tools : [], ctrl.signal, {
+        toolChoice: forceTool ? "required" : "auto",
+      });
+      if (r.toolChoiceRejected) toolChoiceRejected = true;
     } catch (e: any) {
       if (ctrl.signal.aborted) {
         callbacks.onDone(lastText, messages);
@@ -636,17 +643,35 @@ export async function streamAgentChat(
       // ── «Файл в чат» ──
       // Инструменты есть, но модель ни разу их не позвала и вывалила код
       // текстом. Один раз просим сделать файл по-человечески.
-      if (toolsEnabled && tools.length > 0 && toolsUsedInTurn === 0 && !codeNudged && looksLikeCodeDump(r.text || "")) {
-        codeNudged = true;
-        messages.push({ role: "assistant", content: r.text || "" });
-        messages.push({
-          role: "user",
-          content:
-            "[System: Ты вывел содержимое файла текстом в чат. Пользователю нужен ФАЙЛ, а не код в ответе. " +
-            "Создай его инструментом write_file (путь и имя — по задаче), при необходимости создай папку через run_command. " +
-            "В ответе — только что создано и где, без повторения кода.]",
-        });
-        continue;
+      if (toolsEnabled && tools.length > 0 && toolsUsedInTurn === 0 && looksLikeCodeDump(r.text || "")) {
+        if (toolChoiceRejected) forceTool = false; // провайдер уже отказал — не долбим
+        // 1) Жёстко требуем инструмент (стандартный tool_choice) — модель не
+        //    может ответить текстом, только вызовом.
+        if (!forceTool && !toolChoiceRejected) {
+          console.warn("[agent] модель выдала файл текстом — требую вызов инструмента (tool_choice=required)");
+          forceTool = true;
+          messages.push({ role: "assistant", content: r.text || "" });
+          messages.push({
+            role: "user",
+            content:
+              "[System: Не выводи код в чат. Создай файл инструментом write_file " +
+              "(путь и имя — по задаче), при необходимости создай папку через run_command.]",
+          });
+          continue;
+        }
+        // 2) Провайдер не умеет tool_choice — просим словами, один раз.
+        if (!codeNudged) {
+          codeNudged = true;
+          messages.push({ role: "assistant", content: r.text || "" });
+          messages.push({
+            role: "user",
+            content:
+              "[System: Ты вывел содержимое файла текстом в чат. Пользователю нужен ФАЙЛ, а не код в ответе. " +
+              "Создай его инструментом write_file (путь и имя — по задаче), при необходимости создай папку через run_command. " +
+              "В ответе — только что создано и где, без повторения кода.]",
+          });
+          continue;
+        }
       }
       // ── Автопродолжение после инструментов ──
       // Если тул уже отработал, а модель ответила одной короткой строкой —
@@ -809,10 +834,12 @@ export async function agentRequest(
   messages: any[],
   tools: { type: "function"; function: unknown }[],
   signal: AbortSignal,
-  opts?: { timeouts?: TimeoutSettings },
+  opts?: { timeouts?: TimeoutSettings; toolChoice?: "auto" | "required" },
 ): Promise<AgentRequestResult> {
   // Таймауты — как в OpenCode: 5 минут до первых байт, 15 минут тишины в стриме.
   const tmo = resolveTimeouts(opts?.timeouts);
+  let reqOpts = opts;
+  let rejectedToolChoice = false;
   // Свой контроллер, чтобы рвать запрос по таймауту, не отменяя чужой сигнал.
   const ctrl = new AbortController();
   const relayAbort = () => { try { ctrl.abort(); } catch {} };
@@ -867,6 +894,7 @@ export async function agentRequest(
       stream_options: { include_usage: true },
     };
     if (tools.length) payload.tools = tools;
+    if (reqOpts?.toolChoice === "required" && tools.length) payload.tool_choice = "required";
 
   // Тело собираем один раз, а под Google — чистим УЖЕ СОБРАННОЕ: иначе
   // сообщения из payload перетирались исходными (с пустыми content) и
@@ -904,6 +932,13 @@ export async function agentRequest(
     // и говорит. Раньше любой 400 (а Google на кривое тело отвечает просто
     // «Request contains an invalid argument») молча выключал инструменты —
     // агент оставался без рук и присылал код в чат вместо файла.
+    if (resp.status === 400 && /tool_choice/i.test(body) && reqOpts?.toolChoice === "required") {
+      // Провайдер не умеет «обязательный» вызов — повторяем без принуждения и
+      // говорим вызывающему, чтобы он больше не просил required.
+      reqOpts = { ...reqOpts, toolChoice: "auto" };
+      rejectedToolChoice = true;
+      continue;
+    }
     if (resp.status === 400 && tools.length > 0 && !anth && /tool|function|schema|function_call/i.test(body)) {
       return { text: "", reasoning: "", calls: [], toolsRejected: true };
     }
@@ -970,6 +1005,7 @@ export async function agentRequest(
       reasoning: r.reasoning,
       calls: r.calls.map((c) => ({ id: c.id, name: c.name, arguments: c.args })),
       toolsRejected: false,
+      toolChoiceRejected: rejectedToolChoice,
       finished: true,
       usage: r.usage,
     };
@@ -1117,7 +1153,7 @@ export async function agentRequest(
   // (net drop / length без [DONE]). finished=false — streamAgentChat не будет исполнять
   // вызовы вслепую, а сделает дозапрос (анти-обрыв). Сам calls оставляем (имя тула
   // полезно для промпта «повтори вызов»); аргументы могли обрезаться на полуслове.
-  return { text: textOut, reasoning, calls, toolsRejected: false, finished, usage };
+  return { text: textOut, reasoning, calls, toolsRejected: false, toolChoiceRejected: rejectedToolChoice, finished, usage };
   }
 }
 
