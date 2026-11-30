@@ -85,3 +85,39 @@ export function apiModelName(name: string): string {
   s = s.replace(/:(generateContent|streamGenerateContent|countTokens|embedContent)$/i, "");
   return s;
 }
+
+/**
+ * Ключ кэша префикса для OpenAI-совместимых провайдеров.
+ *
+ * OpenCode шлёт `prompt_cache_key` всегда, когда провайдер это умеет
+ * (packages/core/src/session/model-request.ts:334): ключ одинаковый на всю
+ * сессию, поэтому роутер держит повторные запросы на том же шарде, а провайдер
+ * отдаёт совпавший префикс из кэша. У DeepSeek/Gemini кэш и так включается по
+ * стабильному префиксу, ключ им не нужен; Anthropic требует cache_control.
+ *
+ * Возвращаем null, если провайдер про поле не знает: лишнее поле в теле — это
+ * 400 у строгих шлюзов.
+ */
+export function cacheKeyFor(endpoint: string, messages: { role?: string; content?: unknown }[]): string | null {
+  let host = "";
+  try {
+    host = new URL(endpoint).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  const ok =
+    host === "api.openai.com" ||
+    host.endsWith(".openai.azure.com") ||
+    host === "openrouter.ai" ||
+    host === "ai-gateway.vercel.sh";
+  if (!ok) return null;
+
+  // Стабильная основа ключа: системный промпт + первый вопрос. Внутри одной
+  // беседы не меняется, между беседами — разный.
+  const sys = String(messages.find((m) => m.role === "system")?.content ?? "");
+  const first = String(messages.find((m) => m.role === "user")?.content ?? "");
+  const seed = `${sys.slice(0, 400)}|${first.slice(0, 400)}`;
+  let h = 5381;
+  for (let i = 0; i < seed.length; i++) h = ((h << 5) + h + seed.charCodeAt(i)) >>> 0;
+  return `aso-${h.toString(36)}`;
+}
