@@ -1,0 +1,123 @@
+/**
+ * agentNotify.ts — системные уведомления о результате работы агента.
+ *
+ * Задача: человек свернул Aso и ушёл. Когда агент закончил (или упал), должно
+ * прийти уведомление, а не «тишина до открытия приложения».
+ *
+ * Правила:
+ *  - в открытом приложении не уведомляем: ответ и так на экране, баннер ошибки
+ *    и так всплывает — второе уведомление только мешает;
+ *  - отмена пользователем — не уведомляем (это не «готово» и не «сбой»);
+ *  - заголовок короткий, тело — имя сессии и начало ответа, без id моделей;
+ *  - разрешение POST_NOTIFICATIONS спрашиваем один раз, молча, при первом
+ *    реальном уведомлении (Android 13+).
+ *
+ * На web/iOS и на APK без нативного метода — тихий no-op (canNotify()).
+ */
+import { AppState, PermissionsAndroid, Platform } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { canNotify, cancelResultNotify, notifyResult } from "aso-runtime";
+import { t, type Lang } from "../i18n";
+import { trace } from "./trace";
+
+const KEY_ENABLED = "aso_notify_done";
+const TAG_DONE = "aso_done";
+const TAG_FAIL = "aso_fail";
+
+let askedPermission = false;
+
+/** Включены ли уведомления (по умолчанию — да). */
+export async function notifyEnabled(): Promise<boolean> {
+  try {
+    const v = await AsyncStorage.getItem(KEY_ENABLED);
+    return v === null ? true : v === "1";
+  } catch {
+    return true;
+  }
+}
+
+export async function setNotifyEnabled(on: boolean): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEY_ENABLED, on ? "1" : "0");
+    if (!on) {
+      cancelResultNotify(TAG_DONE);
+      cancelResultNotify(TAG_FAIL);
+    }
+  } catch {
+    /* не критично */
+  }
+}
+
+/** Разрешение на уведомления (Android 13+). Возвращает true, если можно слать. */
+export async function ensureNotifyPermission(): Promise<boolean> {
+  if (Platform.OS !== "android") return false;
+  if (!canNotify()) {
+    trace("app", "уведомления: в этой сборке APK нет нативного метода notify — нужна пересборка");
+    return false;
+  }
+  if (askedPermission) return true;
+  askedPermission = true;
+  try {
+    if (Platform.Version < 33) return true;
+    const perm = (PermissionsAndroid.PERMISSIONS as any).POST_NOTIFICATIONS as string;
+    const granted = await PermissionsAndroid.check(perm as any);
+    if (granted) return true;
+    const res = await PermissionsAndroid.request(perm as any);
+    return res === PermissionsAndroid.RESULTS.GRANTED;
+  } catch {
+    return false;
+  }
+}
+
+/** Приложение сейчас на экране? Тогда уведомление не нужно. */
+function inForeground(): boolean {
+  try {
+    return AppState.currentState === "active";
+  } catch {
+    return true;
+  }
+}
+
+function cut(s: string, n: number): string {
+  const one = String(s ?? "").replace(/\s+/g, " ").trim();
+  return one.length > n ? `${one.slice(0, n - 1).trimEnd()}…` : one;
+}
+
+/** Ход закончился успешно. */
+export async function notifyTurnDone(opts: {
+  sessionName?: string;
+  text?: string;
+  durationMs?: number;
+  lang: Lang;
+}): Promise<void> {
+  if (inForeground()) return;
+  if (!(await notifyEnabled())) return;
+  if (!(await ensureNotifyPermission())) return;
+  const title = t(opts.lang, "notify_done_title");
+  const name = cut(opts.sessionName || t(opts.lang, "notify_session_fallback"), 28);
+  const body = opts.text?.trim()
+    ? `${name} — ${cut(opts.text, 160)}`
+    : `${name} — ${t(opts.lang, "notify_done_body")}`;
+  notifyResult(title, body, TAG_DONE);
+}
+
+/** Ход упал: ошибка провайдера, сети, инструмента — с причиной. */
+export async function notifyTurnFailed(opts: {
+  sessionName?: string;
+  reason?: string;
+  lang: Lang;
+}): Promise<void> {
+  if (inForeground()) return;
+  if (!(await notifyEnabled())) return;
+  if (!(await ensureNotifyPermission())) return;
+  const title = t(opts.lang, "notify_fail_title");
+  const name = cut(opts.sessionName || t(opts.lang, "notify_session_fallback"), 28);
+  const reason = cut(opts.reason || t(opts.lang, "notify_fail_body"), 160);
+  notifyResult(title, `${name} — ${reason}`, TAG_FAIL);
+}
+
+/** Человек открыл чат — снимаем «готово/сбой» из шторки. */
+export function clearTurnNotifications(): void {
+  cancelResultNotify(TAG_DONE);
+  cancelResultNotify(TAG_FAIL);
+}

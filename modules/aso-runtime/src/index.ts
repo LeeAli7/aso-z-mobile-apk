@@ -36,6 +36,9 @@ export interface AsoRuntimeNative {
   getRuntimeMode?(): string;
   /** Foreground-служба: держать процесс живым, пока идёт работа агента. */
   keepAlive?(on: boolean): boolean;
+  /** Системное уведомление (задача готова / сбой). */
+  notify?(title: string, body: string, tag?: string): boolean;
+  cancelNotify?(tag?: string): boolean;
 }
 
 type AsoRuntimeEvents = {
@@ -150,5 +153,38 @@ export function keepAlive(on: boolean): void {
     native?.keepAlive?.(on);
   } catch {
     /* служба не критична: без неё работа идёт, просто может уснуть в фоне */
+  }
+}
+
+/**
+ * Показать системное уведомление о результате работы агента.
+ *
+ * Нужно, когда человек свернул Aso и ушёл: иначе об ответе он узнает только
+ * открыв приложение. На web/iOS (или на старом APK без метода) — тихий no-op,
+ * поэтому вызывать можно всегда.
+ */
+export function notifyResult(title: string, body: string, tag?: string): boolean {
+  try {
+    return native?.notify?.(title, body, tag) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+/** Снять уведомление (человек уже открыл чат и прочитал). */
+export function cancelResultNotify(tag?: string): void {
+  try {
+    native?.cancelNotify?.(tag);
+  } catch {
+    /* не критично */
+  }
+}
+
+/** Есть ли метод уведомлений в этой сборке APK (старые сборки — нет). */
+export function canNotify(): boolean {
+  try {
+    return typeof native?.notify === "function";
+  } catch {
+    return false;
   }
 }

@@ -33,6 +33,9 @@ class AsoRuntimeModule : Module() {
 
     private val tag = "AsoRuntime"
 
+    /** Канал уведомлений «работа закончена» (отдельный от службы «Агент активен»). */
+    private val CHANNEL_DONE = "aso_done"
+
     private val sessions = ConcurrentHashMap<Int, Process>()
     @Volatile private var sessionSeq = 0
 
@@ -335,6 +338,60 @@ class AsoRuntimeModule : Module() {
             val ctx = context()
             if (on) AsoRuntimeService.start(ctx) else AsoRuntimeService.stop(ctx)
             true
+        }
+
+        // Системное уведомление «работа закончена» / «сбой».
+        // Нужно, когда пользователь свернул приложение: иначе о результате он
+        // узнаёт, только открыв Aso. Отдельный канал (IMPORTANCE_HIGH) — чтобы
+        // было всплывающее уведомление, а не тихая строка в шторке.
+        Function("notify") { title: String, body: String, notifyTag: String? ->
+            try {
+                val ctx = context()
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    Log.w(tag, "notify: нет разрешения POST_NOTIFICATIONS")
+                    return@Function false
+                }
+                val mgr = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                if (Build.VERSION.SDK_INT >= 26) {
+                    val ch = android.app.NotificationChannel(
+                        CHANNEL_DONE, "Завершение работы", android.app.NotificationManager.IMPORTANCE_HIGH,
+                    )
+                    ch.description = "Агент закончил задачу или столкнулся с ошибкой"
+                    ch.enableVibration(true)
+                    mgr.createNotificationChannel(ch)
+                }
+                val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+                val pi = android.app.PendingIntent.getActivity(
+                    ctx, 0, launch,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                )
+                val n = androidx.core.app.NotificationCompat.Builder(ctx, CHANNEL_DONE)
+                    .setSmallIcon(R.drawable.aso_notif)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(body))
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                    .build()
+                mgr.notify((notifyTag ?: "aso_done").hashCode(), n)
+                true
+            } catch (e: Exception) {
+                Log.w(tag, "notify failed: $e")
+                false
+            }
+        }
+
+        // Убрать уведомление «работа закончена» (например, пользователь открыл чат).
+        Function("cancelNotify") { notifyTag: String? ->
+            try {
+                val mgr = context().getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                mgr.cancel((notifyTag ?: "aso_done").hashCode())
+                true
+            } catch (_: Exception) { false }
         }
 
         // Текущий режим среды (без запуска команд): "proot" | "bootstrap" | "toybox" | "unknown".

@@ -30,6 +30,7 @@ import { DEFAULT_SECURITY_CONFIG, loadSecurity, saveSecurity, SecurityConfig } f
 import { exportBackupToFile, importBackupFromFile, wipeAllData } from "../core/backup";
 import * as Clipboard from "expo-clipboard";
 import { dumpTrace } from "../core/trace";
+import { notifyEnabled, setNotifyEnabled, ensureNotifyPermission } from "../core/agentNotify";
 import { config, setApiBase } from "../core/env";
 import { showToast } from "../design-system/components/Toast";
 import { Button } from "../design-system/components/Button";
@@ -106,6 +107,9 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   const insets = useSafeAreaInsets();
 
   const [dept, setDept] = useState<DeptKey | null>(null);
+  // Уведомления о результате работы агента (тумблер в отделе «Агент»).
+  const [notifyOn, setNotifyOn] = useState(true);
+  useEffect(() => { void notifyEnabled().then(setNotifyOn); }, []);
   const [username, setUsername] = useState("");
   const [server, setServer] = useState(config.apiBase);
   const [status, setStatus] = useState(state.syncStatus);
@@ -438,6 +442,27 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
               <Toggle
                 value={prefs.compression === "1"}
                 onChange={(v) => setPref("compression", v ? "1" : "0")}
+                theme={theme}
+              />
+            </View>
+            <DeptDivider theme={theme} />
+            {/* Уведомления о результате: по умолчанию включены. */}
+            <View style={{ paddingHorizontal: 14, paddingVertical: 10, backgroundColor: theme.surface, flexDirection: "row", alignItems: "center" }}>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={{ color: theme.text, fontSize: 13.5 }}>{t("notify_done_title")}</Text>
+                <Text style={{ color: theme.dim, fontSize: 11.5, marginTop: 2 }}>
+                  {state.lang === "en"
+                    ? "Notify when the agent finishes or fails while the app is in background"
+                    : "Уведомлять, когда агент закончил или упал, пока приложение свёрнуто"}
+                </Text>
+              </View>
+              <Toggle
+                value={notifyOn}
+                onChange={async (v) => {
+                  setNotifyOn(v);
+                  await setNotifyEnabled(v);
+                  if (v) await ensureNotifyPermission();
+                }}
                 theme={theme}
               />
             </View>

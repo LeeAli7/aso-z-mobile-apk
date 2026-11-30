@@ -42,6 +42,7 @@ import { ApertureSpin } from "../design-system/components/ApertureMark";
 
 import { useApp, genId, Msg, Session } from "../store/AppStore";
 import { trace, traceErr } from "../core/trace";
+import { clearTurnNotifications, ensureNotifyPermission, notifyTurnDone, notifyTurnFailed } from "../core/agentNotify";
 import { ModelInfo, streamChat, streamAgentChat, ChatMessage, ChatPart, AgentToolCall } from "../core/gateway";
 import { buildAttachmentParts } from "../core/attachments";
 import { sanitizeToolHistory } from "../core/history";
@@ -241,8 +242,15 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     // висела в середине экрана. Возвращаясь в приложение, сбрасываем высоту.
     const sub = AppState.addEventListener("change", (st) => {
       trace("app", `состояние приложения: ${st}`);
-      if (st === "active") setKbH(0);
+      if (st === "active") {
+        setKbH(0);
+        // Вернулись в приложение — уведомление «готово/сбой» больше не нужно.
+        clearTurnNotifications();
+      }
     });
+    // Разрешение на уведомления спрашиваем один раз и в открытом приложении:
+    // в фоне системный диалог показать нельзя.
+    void ensureNotifyPermission();
     return () => { sh.remove(); hd.remove(); sub.remove(); };
   }, []);
   // ── окно хранилища (проекты + файлы + инструкции, как у Hermes) ──
@@ -1500,6 +1508,14 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             setTimeout(() => anchorFinal(fid), 140);
           }
         }
+        // Работа закончена: если человек свернул приложение — приходит системное
+        // уведомление. В открытом приложении функция сама ничего не шлёт.
+        void notifyTurnDone({
+          sessionName: active?.name,
+          text: finalText || acc,
+          durationMs: Date.now() - (turnT0Ref.current[sid] ?? Date.now()),
+          lang: state.lang,
+        });
       };
       const onError = (err: string, partial?: any[]) => {
         markStreaming(sid, false);
@@ -1539,6 +1555,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           dispatch({ type: "UPDATE_SESSION", sessionId: sid, patch: { agentHistory: trimmed } });
         }
         showError(err);
+        // Сбой — тоже событие: в фоне человек иначе узнает о нём, только
+        // открыв приложение. В открытом приложении баннер уже показан.
+        void notifyTurnFailed({ sessionName: active?.name, reason: err, lang: state.lang });
       };
 
       // ── Путь А (Android): настоящий function calling — модель вызывает run_command,
@@ -1617,6 +1636,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         delete stallReasonRef.current[sid];
         if (!stall) console.warn("[chat] ход упал мимо onError:", e?.message ?? e);
         traceErr("ход агента", e, { стоп: getRun(sid).stop, сторож: stall ?? null });
+        if (!getRun(sid).stop) void notifyTurnFailed({ sessionName: active?.name, reason: stall || String(e?.message ?? e), lang: state.lang });
         dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: userMsgId, patch: { failed: true } });
         if (!getRun(sid).stop) showError(stall || String(e?.message ?? e));
       } finally {

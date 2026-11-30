@@ -151,6 +151,11 @@ const ru = {
   err_nomodel_detail: "Открой окно модели и выбери провайдера и модель.",
   err_empty_title: "Пустой ответ",
   err_empty_detail: "Провайдер вернул пустое тело — попробуй ещё раз.",
+  notify_done_title: "Готово",
+  notify_done_body: "задача выполнена",
+  notify_fail_title: "Сбой",
+  notify_fail_body: "не удалось выполнить задачу",
+  notify_session_fallback: "Сессия",
   err_unknown_title: "Ошибка",
   err_nodetail: "Без подробностей от провайдера.",
   // показ reasoning спрятан — не нужно
@@ -305,6 +310,11 @@ const en = {
   err_nomodel_detail: "Open the model sheet and pick a provider and model.",
   err_empty_title: "Empty response",
   err_empty_detail: "The provider returned an empty body — try again.",
+  notify_done_title: "Done",
+  notify_done_body: "task finished",
+  notify_fail_title: "Failed",
+  notify_fail_body: "the task could not be completed",
+  notify_session_fallback: "Session",
   err_unknown_title: "Error",
   err_nodetail: "No details from the provider.",
 };
