@@ -22,7 +22,7 @@ import { looksLikeCodeDump } from "./codeDump";
 import { resolveTimeouts, humanMs, type TimeoutSettings } from "./timeouts";
 import { cleanMessagesForProvider, describeMessages } from "./bodyClean";
 import { wake, wakeKey } from "./keepAlive";
-import { readUsage, usageLine } from "./usageRead";
+import { addTurn, readUsage, resetTurn, turnLine, usageLine } from "./usageRead";
 import type { Tokens } from "./usageRead";
 
 /** Потолки токенов в минуту, которые провайдер назвал в ошибке (на модель). */
@@ -659,6 +659,7 @@ async function streamAgentChatInner(
     if (r.usage) {
       const u = r.usage;
       console.log(usageLine(iter + 1, u, model.modelName));
+      addTurn(u);
       const key = model.modelName || "unknown";
       const prov = model.providerName ?? String(model.providerIdx ?? "");
       import("./usage").then((m) => m.recordUsage(key, prov, u)).catch(() => {});
@@ -1430,10 +1431,13 @@ export async function streamAgentChat(
   ...args: Parameters<typeof streamAgentChatInner>
 ): Promise<void> {
   const key = wakeKey("agent");
+  const label = (args[0] as any)?.modelName;
+  resetTurn();
   wake(key, true);
   try {
     return await streamAgentChatInner(...args);
   } finally {
+    console.log(turnLine(label));
     wake(key, false);
   }
 }

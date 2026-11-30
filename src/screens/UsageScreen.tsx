@@ -15,11 +15,12 @@ export function UsageScreen({ navigation }: { navigation: any }) {
   const { theme } = useApp();
   const insets = useSafeAreaInsets();
   const [models, setModels] = useState<ModelUsage[]>([]);
+  const [providers, setProviders] = useState<{ provider: string; promptTokens: number; completionTokens: number; totalTokens: number; cachedTokens: number; calls: number }[]>([]);
   const [total, setTotal] = useState({ promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0 });
 
   const load = useCallback(() => {
     getUsageSummary()
-      .then((s) => { setModels(s.models); setTotal(s.total); })
+      .then((s) => { setModels(s.models); setProviders(s.providers); setTotal(s.total); })
       .catch(() => {});
   }, []);
 
@@ -48,6 +49,10 @@ export function UsageScreen({ navigation }: { navigation: any }) {
               <Text style={{ color: theme.text, fontSize: 16, fontFamily: fonts.mono }}>{fmt(total.promptTokens)}</Text>
             </View>
             <View>
+              <Text style={{ color: theme.mute, fontSize: 11, marginBottom: 3 }}>из кэша</Text>
+              <Text style={{ color: theme.text, fontSize: 16, fontFamily: fonts.mono }}>{fmt(total.cachedTokens || 0)}</Text>
+            </View>
+            <View>
               <Text style={{ color: theme.mute, fontSize: 11, marginBottom: 3 }}>выход</Text>
               <Text style={{ color: theme.text, fontSize: 16, fontFamily: fonts.mono }}>{fmt(total.completionTokens)}</Text>
             </View>
@@ -55,6 +60,30 @@ export function UsageScreen({ navigation }: { navigation: any }) {
         </View>
 
         <View style={{ height: 1, backgroundColor: theme.border, marginTop: 28, marginHorizontal: 20 }} />
+
+        <View style={{ paddingHorizontal: 20, paddingTop: 20 }}>
+          <Text style={{ color: theme.mute, fontSize: 12, letterSpacing: 0.4, marginBottom: 10 }}>ПО ПРОВАЙДЕРАМ</Text>
+          {providers.length === 0 ? (
+            <Text style={{ color: theme.mute, fontSize: 13, lineHeight: 19 }}>Пока пусто.</Text>
+          ) : (
+            providers.map((p) => {
+              const share = p.promptTokens > 0 ? Math.round((p.cachedTokens / p.promptTokens) * 100) : 0;
+              return (
+                <View key={p.provider} style={{ paddingVertical: 12 }}>
+                  <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" }}>
+                    <Text style={{ color: theme.text, fontSize: 14.5 }} numberOfLines={1}>{p.provider}</Text>
+                    <Text style={{ color: theme.text, fontSize: 13, fontFamily: fonts.mono }}>{fmt(p.totalTokens)}</Text>
+                  </View>
+                  <Text style={{ color: theme.mute, fontSize: 11.5, marginTop: 3 }}>
+                    вход {fmt(p.promptTokens)} · из кэша {fmt(p.cachedTokens)} ({share}%) · выход {fmt(p.completionTokens)} · {fmt(p.calls)} запр.
+                  </Text>
+                </View>
+              );
+            })
+          )}
+        </View>
+
+        <View style={{ height: 1, backgroundColor: theme.border, marginTop: 8, marginHorizontal: 20 }} />
 
         <View style={{ paddingHorizontal: 20, paddingTop: 20 }}>
           <Text style={{ color: theme.mute, fontSize: 12, letterSpacing: 0.4, marginBottom: 10 }}>ПО МОДЕЛЯМ</Text>
@@ -66,6 +95,7 @@ export function UsageScreen({ navigation }: { navigation: any }) {
             models.map((m) => (
               <View key={m.modelKey} style={{ paddingVertical: 12 }}>
                 <Text style={{ color: theme.text, fontSize: 13.5, fontFamily: fonts.mono }} numberOfLines={1}>{m.modelKey}</Text>
+                <Text style={{ color: theme.mute, fontSize: 11, marginTop: 1 }} numberOfLines={1}>{m.provider || "—"}</Text>
                 <Text style={{ color: theme.mute, fontSize: 11.5, marginTop: 3 }}>
                   вход {fmt(m.promptTokens)} · из кэша {fmt(m.cachedTokens || 0)} · выход {fmt(m.completionTokens)} · {fmt(m.calls)} запр.
                 </Text>
@@ -83,6 +113,7 @@ export function UsageScreen({ navigation }: { navigation: any }) {
                 async () => {
                   await clearUsage();
                   setModels([]);
+                  setProviders([]);
                   setTotal({ promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0 });
                 },
               )

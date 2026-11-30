@@ -71,3 +71,31 @@ export function usageLine(step: number, t: Tokens | null, label?: string): strin
     `вход ${t.promptTokens}, из кэша ${t.cachedTokens} (${share}%), выход ${t.completionTokens}`
   );
 }
+
+/** Накопитель одного хода агента: по нему в журнале видно цену всей задачи. */
+export const turn = { prompt: 0, completion: 0, cached: 0, steps: 0 };
+
+export function resetTurn(): void {
+  turn.prompt = 0;
+  turn.completion = 0;
+  turn.cached = 0;
+  turn.steps = 0;
+}
+
+export function addTurn(t: Tokens | null | undefined): void {
+  if (!t) return;
+  turn.prompt += t.promptTokens || 0;
+  turn.completion += t.completionTokens || 0;
+  turn.cached += t.cachedTokens || 0;
+  turn.steps += 1;
+}
+
+/** Итог хода одной строкой. */
+export function turnLine(label?: string): string {
+  const share = turn.prompt > 0 ? Math.round((turn.cached / turn.prompt) * 100) : 0;
+  return (
+    `[usage] ход${label ? ` (${label})` : ""}: ${turn.steps} шаг(ов), ` +
+    `вход ${turn.prompt}, из кэша ${turn.cached} (${share}%), выход ${turn.completion}, ` +
+    `всего ${turn.prompt + turn.completion}`
+  );
+}

@@ -39,11 +39,25 @@ async function loadAll(): Promise<Record<string, ModelUsage>> {
   }
 }
 
+/**
+ * Ключ записи: провайдер + модель. Раньше ключом была только модель, и два
+ * разных провайдера с одинаковым именем модели складывались в одну строку —
+ * по такой цифре нельзя понять, кому ты платишь.
+ */
+export function usageKey(provider: string, model: string): string {
+  const p = String(provider || "").trim() || "—";
+  const m = String(model || "").trim() || "—";
+  return `${p}:${m}`;
+}
+
 /** Записать usage одного запроса. Никогда не бросает. */
 export async function recordUsage(modelKey: string, provider: string, u: UsageRecord): Promise<void> {
   try {
     const all = await loadAll();
-    const cur = all[modelKey] ?? { modelKey, provider, promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0, updatedAt: 0 };
+    const key = usageKey(provider, modelKey);
+    const cur = all[key] ?? { modelKey, provider, promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0, updatedAt: 0 };
+    cur.modelKey = modelKey;
+    cur.provider = provider || cur.provider;
     if (typeof cur.cachedTokens !== "number") cur.cachedTokens = 0;
     cur.provider = provider || cur.provider;
     cur.promptTokens += Math.max(0, u.promptTokens | 0);
@@ -52,7 +66,7 @@ export async function recordUsage(modelKey: string, provider: string, u: UsageRe
     cur.cachedTokens += Math.max(0, (u.cachedTokens ?? 0) | 0);
     cur.calls += 1;
     cur.updatedAt = Date.now();
-    all[modelKey] = cur;
+    all[key] = cur;
     // держим до 100 моделей
     const keys = Object.keys(all);
     if (keys.length > 100) {
@@ -65,10 +79,28 @@ export async function recordUsage(modelKey: string, provider: string, u: UsageRe
   } catch {}
 }
 
-/** Сводка для UI: по моделям + итог. */
-export async function getUsageSummary(): Promise<{ models: ModelUsage[]; total: UsageRecord & { calls: number } }> {
+/** Сводка для UI: по моделям, по провайдерам и итог. */
+export async function getUsageSummary(): Promise<{
+  models: ModelUsage[];
+  providers: { provider: string; promptTokens: number; completionTokens: number; totalTokens: number; cachedTokens: number; calls: number }[];
+  total: UsageRecord & { calls: number };
+}> {
   const all = await loadAll();
   const models = Object.values(all).sort((a, b) => b.totalTokens - a.totalTokens);
+
+  const byProv = new Map<string, { provider: string; promptTokens: number; completionTokens: number; totalTokens: number; cachedTokens: number; calls: number }>();
+  for (const m of models) {
+    const name = String(m.provider || "").trim() || "—";
+    const cur = byProv.get(name) ?? { provider: name, promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0 };
+    cur.promptTokens += m.promptTokens || 0;
+    cur.completionTokens += m.completionTokens || 0;
+    cur.totalTokens += m.totalTokens || 0;
+    cur.cachedTokens += m.cachedTokens || 0;
+    cur.calls += m.calls || 0;
+    byProv.set(name, cur);
+  }
+  const providers = Array.from(byProv.values()).sort((a, b) => b.totalTokens - a.totalTokens);
+
   const total = models.reduce(
     (acc, m) => ({
       promptTokens: acc.promptTokens + m.promptTokens,
@@ -79,7 +111,7 @@ export async function getUsageSummary(): Promise<{ models: ModelUsage[]; total: 
     }),
     { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0 },
   );
-  return { models, total };
+  return { models, providers, total };
 }
 
 export async function clearUsage(): Promise<void> {
