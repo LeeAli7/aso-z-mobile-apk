@@ -6,6 +6,19 @@
  * читает getUsageSummary.
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { costOf } from "./pricing";
+
+export interface ProviderUsage {
+  provider: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedTokens: number;
+  cacheWriteTokens?: number;
+  calls: number;
+  /** Оценка в долларах по прайсу провайдера; null — тарифа нет. */
+  cost?: number | null;
+}
 
 export interface ModelUsage {
   modelKey: string;
@@ -15,6 +28,7 @@ export interface ModelUsage {
   totalTokens: number;
   /** Сколько входных токенов провайдер отдал из своего кэша (дешёвые). */
   cachedTokens: number;
+  cacheWriteTokens?: number;
   calls: number;
   updatedAt: number;
 }
@@ -24,6 +38,7 @@ export interface UsageRecord {
   completionTokens: number;
   totalTokens: number;
   cachedTokens: number;
+  cacheWriteTokens?: number;
 }
 
 const KEY = "aso_usage";
@@ -64,6 +79,7 @@ export async function recordUsage(modelKey: string, provider: string, u: UsageRe
     cur.completionTokens += Math.max(0, u.completionTokens | 0);
     cur.totalTokens += Math.max(0, u.totalTokens | 0);
     cur.cachedTokens += Math.max(0, (u.cachedTokens ?? 0) | 0);
+    cur.cacheWriteTokens = (cur.cacheWriteTokens || 0) + Math.max(0, (u.cacheWriteTokens ?? 0) | 0);
     cur.calls += 1;
     cur.updatedAt = Date.now();
     all[key] = cur;
@@ -82,35 +98,45 @@ export async function recordUsage(modelKey: string, provider: string, u: UsageRe
 /** Сводка для UI: по моделям, по провайдерам и итог. */
 export async function getUsageSummary(): Promise<{
   models: ModelUsage[];
-  providers: { provider: string; promptTokens: number; completionTokens: number; totalTokens: number; cachedTokens: number; calls: number }[];
-  total: UsageRecord & { calls: number };
+  providers: ProviderUsage[];
+  total: UsageRecord & { calls: number; cost: number };
 }> {
   const all = await loadAll();
   const models = Object.values(all).sort((a, b) => b.totalTokens - a.totalTokens);
 
-  const byProv = new Map<string, { provider: string; promptTokens: number; completionTokens: number; totalTokens: number; cachedTokens: number; calls: number }>();
+  const byProv = new Map<string, ProviderUsage>();
   for (const m of models) {
     const name = String(m.provider || "").trim() || "—";
-    const cur = byProv.get(name) ?? { provider: name, promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0 };
+    const cur = byProv.get(name) ?? { provider: name, promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, calls: 0, cost: 0 };
     cur.promptTokens += m.promptTokens || 0;
     cur.completionTokens += m.completionTokens || 0;
     cur.totalTokens += m.totalTokens || 0;
     cur.cachedTokens += m.cachedTokens || 0;
+    cur.cacheWriteTokens = (cur.cacheWriteTokens || 0) + (m.cacheWriteTokens || 0);
+    cur.cost = (cur.cost || 0) + (costOf(m, m.modelKey) ?? 0);
     cur.calls += m.calls || 0;
     byProv.set(name, cur);
   }
   const providers = Array.from(byProv.values()).sort((a, b) => b.totalTokens - a.totalTokens);
 
-  const total = models.reduce(
-    (acc, m) => ({
-      promptTokens: acc.promptTokens + m.promptTokens,
-      completionTokens: acc.completionTokens + m.completionTokens,
-      totalTokens: acc.totalTokens + m.totalTokens,
-      cachedTokens: (acc.cachedTokens ?? 0) + (m.cachedTokens || 0),
-      calls: acc.calls + m.calls,
-    }),
-    { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0 },
-  );
+  const total: UsageRecord & { calls: number; cost: number } = {
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    cachedTokens: 0,
+    cacheWriteTokens: 0,
+    calls: 0,
+    cost: 0,
+  };
+  for (const m of models) {
+    total.promptTokens += m.promptTokens || 0;
+    total.completionTokens += m.completionTokens || 0;
+    total.totalTokens += m.totalTokens || 0;
+    total.cachedTokens += m.cachedTokens || 0;
+    total.cacheWriteTokens = (total.cacheWriteTokens || 0) + (m.cacheWriteTokens || 0);
+    total.calls += m.calls || 0;
+  }
+  total.cost = providers.reduce((s, p) => s + (p.cost || 0), 0);
   return { models, providers, total };
 }
 

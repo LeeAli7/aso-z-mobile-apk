@@ -288,6 +288,7 @@ export async function readGeminiStream(
         completionTokens: completion,
         totalTokens: Number(u.totalTokenCount ?? prompt + completion),
         cachedTokens: Number(u.cachedContentTokenCount ?? 0),
+        cacheWriteTokens: 0,
       };
     }
   };

@@ -4,7 +4,8 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect } from "@react-navigation/native";
 import { AppIcon } from "../design-system/components/AppIcon";
-import { getUsageSummary, clearUsage, ModelUsage } from "../core/usage";
+import { getUsageSummary, clearUsage, ModelUsage, ProviderUsage } from "../core/usage";
+import { costOf, money } from "../core/pricing";
 import { useApp } from "../store/AppStore";
 import { fonts } from "../theme/tokens";
 import { confirmDangerous } from "../core/confirm";
@@ -15,8 +16,8 @@ export function UsageScreen({ navigation }: { navigation: any }) {
   const { theme } = useApp();
   const insets = useSafeAreaInsets();
   const [models, setModels] = useState<ModelUsage[]>([]);
-  const [providers, setProviders] = useState<{ provider: string; promptTokens: number; completionTokens: number; totalTokens: number; cachedTokens: number; calls: number }[]>([]);
-  const [total, setTotal] = useState({ promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0 });
+  const [providers, setProviders] = useState<ProviderUsage[]>([]);
+  const [total, setTotal] = useState({ promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0, cost: 0 });
 
   const load = useCallback(() => {
     getUsageSummary()
@@ -42,6 +43,12 @@ export function UsageScreen({ navigation }: { navigation: any }) {
           </Text>
           <Text style={{ color: theme.mute, fontSize: 13, marginTop: 2 }}>
             токенов · {fmt(total.calls)} {total.calls === 1 ? "запрос" : "запросов"}
+          </Text>
+          <Text style={{ color: theme.text, fontSize: 15, marginTop: 8, fontFamily: fonts.mono }}>
+            ≈ {money(total.cost)}
+          </Text>
+          <Text style={{ color: theme.mute, fontSize: 11, marginTop: 2 }}>
+            оценка по прайсу провайдеров (off-peak), не счёт
           </Text>
           <View style={{ flexDirection: "row", marginTop: 18, gap: 28 }}>
             <View>
@@ -72,7 +79,9 @@ export function UsageScreen({ navigation }: { navigation: any }) {
                 <View key={p.provider} style={{ paddingVertical: 12 }}>
                   <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" }}>
                     <Text style={{ color: theme.text, fontSize: 14.5 }} numberOfLines={1}>{p.provider}</Text>
-                    <Text style={{ color: theme.text, fontSize: 13, fontFamily: fonts.mono }}>{fmt(p.totalTokens)}</Text>
+                    <Text style={{ color: theme.text, fontSize: 13, fontFamily: fonts.mono }}>
+                      {fmt(p.totalTokens)}{p.cost ? ` · ${money(p.cost)}` : ""}
+                    </Text>
                   </View>
                   <Text style={{ color: theme.mute, fontSize: 11.5, marginTop: 3 }}>
                     вход {fmt(p.promptTokens)} · из кэша {fmt(p.cachedTokens)} ({share}%) · выход {fmt(p.completionTokens)} · {fmt(p.calls)} запр.
@@ -114,7 +123,7 @@ export function UsageScreen({ navigation }: { navigation: any }) {
                   await clearUsage();
                   setModels([]);
                   setProviders([]);
-                  setTotal({ promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0 });
+                  setTotal({ promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0, cost: 0 });
                 },
               )
             }

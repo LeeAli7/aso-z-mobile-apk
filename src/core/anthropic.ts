@@ -222,6 +222,7 @@ export async function readAnthropicStream(
   // входные токены приходят в message_start, выходные — в message_delta
   let promptTokens = 0;
   let cachedTokens = 0;
+  let cacheWrite = 0;
 
   const handle = (line: string) => {
     if (!line.startsWith("data:")) return;
@@ -243,6 +244,7 @@ export async function readAnthropicStream(
           Number(u.cache_read_input_tokens ?? 0) +
           Number(u.cache_creation_input_tokens ?? 0);
         cachedTokens = Number(u.cache_read_input_tokens ?? 0);
+        cacheWrite = Number(u.cache_creation_input_tokens ?? 0);
       }
       return;
     }
@@ -300,6 +302,7 @@ export async function readAnthropicStream(
           promptTokens: prompt,
           completionTokens: completion,
           totalTokens: prompt + completion,
+          cacheWriteTokens: cacheWrite,
           cachedTokens,
         };
       }
