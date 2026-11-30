@@ -279,8 +279,10 @@ export function classifyError(raw: string, fallbackTitle = ""): ErrorInfo {
 /** Пауза перед повтором: сказанное провайдером важнее нашей экспоненты. */
 export function retryWaitMs(info: ErrorInfo, attempt: number): number {
   if (info.retryAfterMs && info.retryAfterMs > 0) {
-    const jitter = 0.85 + Math.random() * 0.3;
-    return Math.round(info.retryAfterMs * jitter);
+    // Провайдер назвал срок — раньше него повторять бессмысленно: попадём в тот
+    // же заполненный счётчик и получим второй отказ. Поэтому разброс только
+    // ВВЕРХ (0–300 мс), вниз не срезаем ни на миллисекунду.
+    return info.retryAfterMs + Math.round(Math.random() * 300);
   }
   // Лимит частоты почти всегда «в минуту»: 1,5 с ничего не дадут, ждём по-взрослому.
   const base =

@@ -37,6 +37,8 @@ import { AttachmentStrip } from "../components/AttachmentStrip";
 import { ModelPickerPopover } from "../components/ModelPickerPopover";
 import RecTimer from "../components/RecTimer";
 import { WaitLabel } from "../components/WaitLabel";
+import { RetryBar } from "../components/RetryBar";
+import type { RetryInfo } from "../core/gateway";
 import { DEFAULT_PREFS, loadPrefs, savePrefs, type ModelPrefs } from "../core/modelPrefs";
 import { ApertureSpin } from "../design-system/components/ApertureMark";
 
@@ -124,6 +126,15 @@ function fadeStopsDown(bg: string): FadeStops {
   const u = fadeStops(bg);
   return [...u].reverse() as FadeStops;
 }
+
+/** Причина повтора → ключ подписи. */
+const RETRY_REASON = {
+  limit: "retry_limit",
+  overload: "retry_overload",
+  network: "retry_network",
+  provider: "retry_provider",
+  stream: "retry_stream",
+} as const;
 
 export function ChatScreen({ navigation }: { navigation: any }) {
   const { state, theme, dispatch, t, newSession, setActive, deleteSession, setDefaultModel } = useApp();
@@ -224,6 +235,10 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // ── Мультивложение (t9): массив выбранных файлов/фото ──
   const [attachments, setAttachments] = useState<{ kind: "image" | "camera" | "file"; uri: string; name?: string }[]>([]);
   const [toolNote, setToolNote] = useState<string | null>(null);
+  // Ожидание перед повтором: строка над капсулой (макет F4).
+  const [retry, setRetry] = useState<RetryInfo | null>(null);
+  // Высота капсулы: от неё зависит, сколько окна повтора уходит внутрь неё.
+  const [capH, setCapH] = useState(60);
 
   // ── Клавиатура (t4/t11): на Android капсула ввода должна подниматься над клавиатурой.
   // Манифест имеет adjustResize, но при плавающей капсуле/edge-to-edge он не срабатывает —
@@ -1597,6 +1612,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             onThinking,
             onToolCall,
             onToolResult,
+            onRetry: setRetry,
+            onRetryEnd: () => setRetry(null),
             onDone: (finalText, messages) => {
               void finalize(finalText);
               // ── Сохраняем полную tool-историю хода (как Hermes messages[]):
@@ -1639,6 +1656,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         await streamChat(model, chatMessages, {
           onToken,
           onThinking,
+          onRetry: setRetry,
+          onRetryEnd: () => setRetry(null),
           onDone: (clean) => { void finalize(clean || acc); },
           onError,
         }, ctrl.signal, { maxTokens: prefs.ctx, reasoning: prefs.reasoning });
@@ -1657,6 +1676,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         if (wd) clearInterval(wd);
         toolBusyRef.current[sid] = false;
         markStreaming(sid, false);
+        setRetry(null);
         getRun(sid).ctrl = null;
         const spent = Date.now() - (turnT0Ref.current[sid] ?? Date.now());
         trace("turn", `ход закрыт: ${model.modelName} за ${Math.round(spent / 100) / 10} с, токенов стрима ${streamStatsRef.current[sid]?.tok ?? 0}`);
@@ -2437,10 +2457,29 @@ export function ChatScreen({ navigation }: { navigation: any }) {
               </Reanimated.View>
             </View>
                       {/* капсула ввода: #141416, радиус 26, без стекла и градиентов */}
+          {/* капсула и окно повтора: окно лежит ЗА капсулой и обрезается ею */}
+          <View
+            style={{ position: "relative" }}
+            onLayout={(e) => {
+              const h = Math.round(e.nativeEvent.layout.height);
+              if (h > 0 && h !== capH) setCapH(h);
+            }}
+          >
+          <RetryBar
+            info={retry}
+            capH={capH}
+            danger={theme.danger}
+            fontMedium={fonts.sansMedium}
+            fontMono={fonts.mono}
+            nOfM={retry ? t("retry_n_of_m", { n: retry.attempt, m: retry.max }) : ""}
+            reasonLabel={retry ? t(RETRY_REASON[retry.reason]) : ""}
+            secUnit={t("retry_seconds")}
+            dec={state.lang === "ru" ? "," : "."}
+          />
           <Glass
             radius={25}
             border={false}
-            style={{ flexDirection: "row", alignItems: "flex-end", gap: 8, padding: 8 }}
+            style={{ flexDirection: "row", alignItems: "flex-end", gap: 8, padding: 8, zIndex: 1 }}
           >
             {/* во время диктовки слева не остаётся ничего: кнопка сжимается
                 в ноль, линия начинается от самой кромки капсулы */}
@@ -2612,6 +2651,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             ) : null}
             </Reanimated.View>
           </Glass>
+          </View>
           </Reanimated.View>
 
           {/* Панель «прикрепить»: висит под капсулой абсолютно, высота не анимируется —

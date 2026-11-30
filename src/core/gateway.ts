@@ -71,8 +71,34 @@ export interface ChatPart {
   image_url?: { url: string };
 }
 
+/** Ожидание перед повтором: UI рисует строку состояния над капсулой ввода. */
+function retryReason(kind?: string, limitTokens?: number): RetryInfo["reason"] {
+  if (limitTokens) return "limit";
+  if (kind === "limit") return "limit";
+  if (kind === "server") return "overload";
+  if (kind === "net") return "network";
+  return "provider";
+}
+
+export interface RetryInfo {
+  /** Какой повтор идёт, с единицы. */
+  attempt: number;
+  /** Сколько всего попыток даём. */
+  max: number;
+  /** Сколько ждём перед этим повтором. */
+  waitMs: number;
+  /** Момент, когда повтор уйдёт (мс эпохи) — по нему тикает таймер. */
+  until: number;
+  /** Причина человеческим кодом: текст подбирает UI. */
+  reason: "limit" | "overload" | "network" | "provider" | "stream";
+}
+
 export interface StreamCallbacks {
   onToken: (text: string) => void;
+  /** Провайдер отказал, ждём перед повтором. */
+  onRetry?: (info: RetryInfo) => void;
+  /** Повторы закончились (успех или окончательная ошибка). */
+  onRetryEnd?: () => void;
   /** Поток раздумий (reasoning_content) — отдельно от ответа. */
   onThinking?: (text: string) => void;
   onDone: (cleanText: string) => void;
@@ -237,6 +263,7 @@ async function streamChatInner(
       if (attempt < 4) {
         const wait = Math.round(Math.min(10_000, 1_500 * Math.pow(2, attempt)) * (0.85 + Math.random() * 0.3));
         trace("net", `транспорт: ${msg} — повтор ${attempt + 1}/4 через ${(wait / 1000).toFixed(1)} с`);
+        callbacks.onRetry?.({ attempt: attempt + 1, max: 4, waitMs: wait, until: Date.now() + wait, reason: "network" });
         await new Promise((r) => setTimeout(r, wait));
         continue;
       }
@@ -244,6 +271,7 @@ async function streamChatInner(
       return;
     }
 
+    if (resp.ok) callbacks.onRetryEnd?.();
     if (!resp.ok) {
       let body = "";
       try { body = await resp.text(); } catch {}
@@ -253,6 +281,10 @@ async function streamChatInner(
       if (info.retryable && attempt < info.maxAttempts) {
         const wait = retryWaitMs(info, attempt);
         console.warn(`[gateway] ${info.kind} ${resp.status}: повтор ${attempt + 1}/${info.maxAttempts} через ${Math.round(wait / 1000)} с`);
+        callbacks.onRetry?.({
+          attempt: attempt + 1, max: info.maxAttempts, waitMs: wait,
+          until: Date.now() + wait, reason: retryReason(info.kind, info.limitTokens),
+        });
         await new Promise((r) => setTimeout(r, wait));
         continue;
       }
@@ -282,6 +314,7 @@ async function streamChatInner(
         if (attempt < 2 && emitted === 0) {
           const wait = Math.round(1500 * Math.pow(2, attempt) * (0.85 + Math.random() * 0.3));
           trace("net", `обрыв стрима: ${String((e as any)?.message ?? e)} — повтор ${attempt + 1}/3 через ${(wait / 1000).toFixed(1)} с`);
+          callbacks.onRetry?.({ attempt: attempt + 1, max: 3, waitMs: wait, until: Date.now() + wait, reason: "stream" });
           await new Promise((r) => setTimeout(r, wait));
           continue;
         }
@@ -304,6 +337,7 @@ async function streamChatInner(
         if (attempt < 2 && emitted === 0) {
           const wait = Math.round(1500 * Math.pow(2, attempt) * (0.85 + Math.random() * 0.3));
           trace("net", `обрыв стрима: ${String((e as any)?.message ?? e)} — повтор ${attempt + 1}/3 через ${(wait / 1000).toFixed(1)} с`);
+          callbacks.onRetry?.({ attempt: attempt + 1, max: 3, waitMs: wait, until: Date.now() + wait, reason: "stream" });
           await new Promise((r) => setTimeout(r, wait));
           continue;
         }
@@ -492,6 +526,10 @@ export interface AgentToolCall {
 
 export interface AgentCallbacks {
   onToken: (text: string) => void;
+  /** Провайдер отказал, ждём перед повтором. */
+  onRetry?: (info: RetryInfo) => void;
+  /** Повторы закончились (успех или окончательная ошибка). */
+  onRetryEnd?: () => void;
   onThinking?: (text: string) => void;
   /** Модель вызвала тул — UI показывает карточку выполнения. */
   onToolCall?: (call: AgentToolCall) => void;
@@ -658,13 +696,17 @@ async function streamAgentChatInner(
     try {
       r = await agentRequest(model, messages, toolsEnabled ? tools : [], ctrl.signal, {
         toolChoice: forceTool ? "required" : "auto",
+        onRetry: callbacks.onRetry,
+        onRetryEnd: callbacks.onRetryEnd,
       });
+      callbacks.onRetryEnd?.();
       if (r.toolChoiceRejected) toolChoiceRejected = true;
     } catch (e: any) {
       if (ctrl.signal.aborted) {
         callbacks.onDone(lastText, messages);
         return;
       }
+      callbacks.onRetryEnd?.();
       callbacks.onError(e instanceof Error ? e.message : String(e), messages);
       return;
     }
@@ -948,7 +990,12 @@ export async function agentRequest(
   messages: any[],
   tools: { type: "function"; function: unknown }[],
   signal: AbortSignal,
-  opts?: { timeouts?: TimeoutSettings; toolChoice?: "auto" | "required" },
+  opts?: {
+    timeouts?: TimeoutSettings;
+    toolChoice?: "auto" | "required";
+    onRetry?: (info: RetryInfo) => void;
+    onRetryEnd?: () => void;
+  },
 ): Promise<AgentRequestResult> {
   // Без id модели запрос бессмысленен: провайдер ответит «модель не выбрана»,
   // и это выглядит как ошибка приложения. Ловим ДО сети.
@@ -1088,6 +1135,7 @@ export async function agentRequest(
     if (attempt < 4) {
       const wait = Math.round(Math.min(10_000, 1_500 * Math.pow(2, attempt)) * (0.85 + Math.random() * 0.3));
       trace("net", `транспорт: ${msg} — повтор ${attempt + 1}/4 через ${(wait / 1000).toFixed(1)} с`);
+      opts?.onRetry?.({ attempt: attempt + 1, max: 4, waitMs: wait, until: Date.now() + wait, reason: "network" });
       await new Promise((r) => setTimeout(r, wait));
       continue;
     }
@@ -1209,12 +1257,20 @@ export async function agentRequest(
       const waitMs = Math.max(0, plan.waitMs ?? info.retryAfterMs ?? 0);
       if (waitMs > 0) {
         trace("net", `лимит ${info.limitTokens ?? info.code}: жду ${(waitMs / 1000).toFixed(1)} с перед повтором ${tpmTries}/3`);
+        opts?.onRetry?.({ attempt: tpmTries, max: 3, waitMs, until: Date.now() + waitMs, reason: "limit" });
         await new Promise((r) => setTimeout(r, waitMs));
       }
       continue;
     }
     if (plan.action === "retry-wait") {
       console.warn(`[gateway] ${info.kind} ${resp.status}: повтор ${attempt + 1}/${info.maxAttempts} через ${Math.round(plan.waitMs / 1000)} с`);
+      opts?.onRetry?.({
+        attempt: attempt + 1,
+        max: info.maxAttempts,
+        waitMs: plan.waitMs,
+        until: Date.now() + plan.waitMs,
+        reason: retryReason(info.kind, info.limitTokens),
+      });
       await new Promise((r) => setTimeout(r, plan.waitMs));
       continue;
     }

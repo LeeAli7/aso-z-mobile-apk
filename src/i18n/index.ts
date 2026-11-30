@@ -158,6 +158,15 @@ const ru = {
   notify_session_fallback: "Сессия",
   err_unknown_title: "Ошибка",
   err_nodetail: "Без подробностей от провайдера.",
+  // строка повтора над капсулой ввода
+  retry_n_of_m: "Повтор {n} из {m}",
+  retry_limit: "лимит запроса",
+  retry_overload: "перегрузка",
+  retry_network: "сеть",
+  retry_provider: "сбой провайдера",
+  retry_stream: "обрыв потока",
+  retry_seconds: "с",
+
   // показ reasoning спрятан — не нужно
 };
 
@@ -317,6 +326,15 @@ const en = {
   notify_session_fallback: "Session",
   err_unknown_title: "Error",
   err_nodetail: "No details from the provider.",
+  // retry line above the input capsule
+  retry_n_of_m: "Retry {n} of {m}",
+  retry_limit: "request limit",
+  retry_overload: "overloaded",
+  retry_network: "network",
+  retry_provider: "provider error",
+  retry_stream: "stream dropped",
+  retry_seconds: "s",
+
 };
 
 export type Translation = typeof ru;
