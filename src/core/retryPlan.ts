@@ -9,7 +9,7 @@
  */
 
 export type RetryPlan =
-  | { action: "retry-now"; shrinkTo?: number }
+  | { action: "retry-now"; shrinkTo?: number; waitMs?: number }
   | { action: "retry-wait"; waitMs: number }
   | { action: "fail"; error: string };
 
@@ -34,11 +34,15 @@ export function planRetry(o: {
   if (o.attempt >= 20) return { action: "fail", error: o.raw };
 
   if (o.limitTokens) {
-    // Первый раз узнали потолок — следующая попытка пойдёт уже с уменьшенным
-    // max_tokens (именно он и раздувал запрос до 9035 при лимите 8000), поэтому
-    // один повтор делаем всегда. Дальше — только если сжатие реально помогло.
+    // Потолок токенов в минуту. Раньше здесь был немедленный повтор: он ждал
+    // 0 мс, попадал в тот же заполненный минутный счётчик и падал — снаружи это
+    // выглядело как «повтора не было вовсе» (Groq: «try again in 3.4s»).
+    // Теперь: уменьшаем max_tokens, ждём столько, сколько назвал провайдер, и
+    // повторяем до 3 раз. Сдаёмся только если ждать уже нечего (нет ни сжатия,
+    // ни названного срока) — иначе так и молотили бы один и тот же запрос.
     const learnedNow = o.tpmTries === 0;
-    if (o.tpmTries >= 2 || (!learnedNow && !o.shrinkReduced)) {
+    const wait = Math.max(0, o.waitMs ?? 0);
+    if (o.tpmTries >= 3) {
       return {
         action: "fail",
         error:
@@ -47,7 +51,16 @@ export function planRetry(o: {
           `Выбери модель с бо́льшим лимитом (TPM) — на этой задача не поедет.`,
       };
     }
-    return { action: "retry-now", shrinkTo: o.limitTokens };
+    if (!learnedNow && !o.shrinkReduced && wait === 0) {
+      return {
+        action: "fail",
+        error:
+          `Модель не тянет запрос: системный промпт и инструменты вместе больше её лимита ` +
+          `${o.limitTokens} токенов в минуту, и сжать историю уже нечем. ` +
+          `Выбери модель с бо́льшим лимитом (TPM) — на этой задача не поедет.`,
+      };
+    }
+    return { action: "retry-now", shrinkTo: o.limitTokens, waitMs: wait };
   }
 
   if (o.retryable && o.attempt < o.maxAttempts) {

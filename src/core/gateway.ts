@@ -234,6 +234,12 @@ async function streamChatInner(
         return;
       }
       const msg = e instanceof Error ? e.message : String(e);
+      if (attempt < 4) {
+        const wait = Math.round(Math.min(10_000, 1_500 * Math.pow(2, attempt)) * (0.85 + Math.random() * 0.3));
+        trace("net", `транспорт: ${msg} — повтор ${attempt + 1}/4 через ${(wait / 1000).toFixed(1)} с`);
+        await new Promise((r) => setTimeout(r, wait));
+        continue;
+      }
       callbacks.onError(msg);
       return;
     }
@@ -262,29 +268,46 @@ async function streamChatInner(
     }
 
     if (gem) {
+      // Считаем, сколько уже отдано в интерфейс: повторять можно только пока
+      // экран пустой, иначе человек увидит текст дважды.
+      let emitted = 0;
       try {
         const r = await readGeminiStream(resp, {
-          onToken: callbacks.onToken,
+          onToken: (s: string) => { emitted += s.length; callbacks.onToken(s); },
           onThinking: callbacks.onThinking,
         });
         callbacks.onDone(r.text);
       } catch (e: unknown) {
-        if (ctrl.signal.aborted) callbacks.onDone("");
-        else callbacks.onError(e instanceof Error ? e.message : String(e));
+        if (ctrl.signal.aborted) { callbacks.onDone(""); return; }
+        if (attempt < 2 && emitted === 0) {
+          const wait = Math.round(1500 * Math.pow(2, attempt) * (0.85 + Math.random() * 0.3));
+          trace("net", `обрыв стрима: ${String((e as any)?.message ?? e)} — повтор ${attempt + 1}/3 через ${(wait / 1000).toFixed(1)} с`);
+          await new Promise((r) => setTimeout(r, wait));
+          continue;
+        }
+        callbacks.onError(e instanceof Error ? e.message : String(e));
       }
       return;
     }
 
     if (anth) {
+      let emitted = 0;
       try {
         const r = await readAnthropicStream(resp, {
-          onToken: callbacks.onToken,
+          onToken: (s: string) => { emitted += s.length; callbacks.onToken(s); },
           onThinking: callbacks.onThinking,
         });
         callbacks.onDone(r.text);
       } catch (e: unknown) {
-        if (ctrl.signal.aborted) callbacks.onDone("");
-        else callbacks.onError(e instanceof Error ? e.message : String(e));
+        if (ctrl.signal.aborted) { callbacks.onDone(""); return; }
+        // Повторяем только если в чат ещё ничего не ушло.
+        if (attempt < 2 && emitted === 0) {
+          const wait = Math.round(1500 * Math.pow(2, attempt) * (0.85 + Math.random() * 0.3));
+          trace("net", `обрыв стрима: ${String((e as any)?.message ?? e)} — повтор ${attempt + 1}/3 через ${(wait / 1000).toFixed(1)} с`);
+          await new Promise((r) => setTimeout(r, wait));
+          continue;
+        }
+        callbacks.onError(e instanceof Error ? e.message : String(e));
       }
       return;
     }
@@ -1166,9 +1189,17 @@ export async function agentRequest(
       if (shrunk && info.limitTokens) {
         tpmLimits.set(`${model.baseUrl}|${model.modelName}`, info.limitTokens);
         console.warn(
-          `[gateway] TPM ${info.limitTokens}: история ${messages.length} → ${shrunk.length} сообщений, повторяю (${tpmTries}/2)`,
+          `[gateway] TPM ${info.limitTokens}: история ${messages.length} → ${shrunk.length} сообщений, повтор ${tpmTries}/3`,
         );
         messages = shrunk;
+      }
+      // Ждём ОБЯЗАТЕЛЬНО: провайдер назвал срок («try again in 3.4 s»), и без
+      // этой паузы повтор уходил в тот же заполненный минутный счётчик — со
+      // стороны человека это «повтор не произошёл».
+      const waitMs = Math.max(0, plan.waitMs ?? info.retryAfterMs ?? 0);
+      if (waitMs > 0) {
+        trace("net", `лимит ${info.limitTokens ?? info.code}: жду ${(waitMs / 1000).toFixed(1)} с перед повтором ${tpmTries}/3`);
+        await new Promise((r) => setTimeout(r, waitMs));
       }
       continue;
     }

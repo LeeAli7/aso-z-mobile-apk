@@ -142,8 +142,12 @@ export function classifyError(raw: string, fallbackTitle = ""): ErrorInfo {
       detailKey: "err_tpm_detail",
       params: { n: tpm ? Number(tpm[1]).toLocaleString("ru-RU") : "" },
       retryable: true,
-      maxAttempts: 2,
+      maxAttempts: 4,
       limitTokens: tpm ? Number(tpm[1]) : undefined,
+      // Провайдер обычно говорит «try again in 3.4s» — без этой паузы повтор
+      // уходит через 15 мс, попадает в тот же счётчик и падает снова. Именно
+      // так «повтор не происходил»: попытка была, а окно ещё не освободилось.
+      retryAfterMs: after,
     });
   }
 
