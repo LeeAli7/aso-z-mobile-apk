@@ -116,7 +116,7 @@ export interface StreamCallbacks {
  * провайдерах ручаться нельзя.
  */
 const STEP_LINE =
-  /^[ \t]*(?:‹[ \t]*шаг[ \t]*›|::[ \t]*шаг|\[[ \t]*шаг[ \t]*\]|«[ \t]*шаг[ \t]*»)[ \t]*[:.\-–—]?[ \t]*(.+)$/im;
+  /^[ \t*#>\-]*(?:\*\*)?[ \t]*(?:‹[ \t]*шаг[ \t]*›|::[ \t]*шаг|\[[ \t]*шаг[ \t]*\]|«[ \t]*шаг[ \t]*»)[ \t]*(?:\*\*)?[ \t]*[:.\-–—]?[ \t]*(.+)$/im;
 
 /**
  * Живой стрим: первые символы держим, пока не станет ясно, маркер это или
@@ -155,7 +155,7 @@ export function parseStepMarker(text: string): { label: string; rest: string } |
   const label = String(m[1] ?? "")
     .trim()
     .replace(/\s+/g, " ")
-    .replace(/[.,;:!]+$/, "")
+    .replace(/[.,;:!*]+$/, "")
     .slice(0, 48);
   if (!label) return null;
   const rest = text
