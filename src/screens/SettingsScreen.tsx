@@ -28,6 +28,8 @@ import { saveAgentConfig } from "../core/agentConfig";
 import { saveVoiceConfig } from "../core/voice";
 import { DEFAULT_SECURITY_CONFIG, loadSecurity, saveSecurity, SecurityConfig } from "../core/security";
 import { exportBackupToFile, importBackupFromFile, wipeAllData } from "../core/backup";
+import * as Clipboard from "expo-clipboard";
+import { dumpTrace } from "../core/trace";
 import { config, setApiBase } from "../core/env";
 import { showToast } from "../design-system/components/Toast";
 import { Button } from "../design-system/components/Button";
@@ -587,6 +589,29 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
             <Text style={{ color: theme.dim, fontSize: 12.5, lineHeight: 18 }}>
               Aso-z — мобильный AI-ассистент. Код открыт на GitHub. Возникла проблема? Скажи в чате поддержке.
             </Text>
+            <View style={{ height: 12 }} />
+            {/* Журнал: одна кнопка, чтобы прислать всё «как было» без расспросов. */}
+            <Pressable
+              onPress={async () => {
+                const log = dumpTrace();
+                await Clipboard.setStringAsync(log || "журнал пуст");
+                Alert.alert("Журнал скопирован", `${log.split("\n").length} строк — вставляй в чат.`);
+              }}
+              android_ripple={{ color: theme.ripple }}
+              style={({ pressed }) => ({
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                paddingVertical: 11,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: theme.border,
+                backgroundColor: theme.surface2 ?? theme.surface,
+                opacity: pressed ? 0.85 : 1,
+              })}
+            >
+              <Text style={{ color: theme.text, fontSize: 13 }}>Скопировать журнал</Text>
+            </Pressable>
             <View style={{ height: 10 }} />
             <Text style={{ color: theme.dim, fontSize: 11, lineHeight: 16 }}>
               Встроенный Linux-рантайм основан на компонентах проекта Termux (GPLv3): bootstrap, bash, coreutils, apt, dpkg. Исходный код: github.com/termux/termux-packages. Рантайм исполняет готовые бинарники Termux как отдельные процессы и не модифицирует их код.

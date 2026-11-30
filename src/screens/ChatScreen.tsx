@@ -41,6 +41,7 @@ import { DEFAULT_PREFS, loadPrefs, savePrefs, type ModelPrefs } from "../core/mo
 import { ApertureSpin } from "../design-system/components/ApertureMark";
 
 import { useApp, genId, Msg, Session } from "../store/AppStore";
+import { trace, traceErr } from "../core/trace";
 import { ModelInfo, streamChat, streamAgentChat, ChatMessage, ChatPart, AgentToolCall } from "../core/gateway";
 import { buildAttachmentParts } from "../core/attachments";
 import { sanitizeToolHistory } from "../core/history";
@@ -239,6 +240,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     // свайп по клавиатуре на некоторых прошивках) — kbH «залипал», и капсула
     // висела в середине экрана. Возвращаясь в приложение, сбрасываем высоту.
     const sub = AppState.addEventListener("change", (st) => {
+      trace("app", `состояние приложения: ${st}`);
       if (st === "active") setKbH(0);
     });
     return () => { sh.remove(); hd.remove(); sub.remove(); };
@@ -777,6 +779,10 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const progUntil = useRef(0);
   const rowRefs = useRef<Record<string, any>>({});
   const rowY = useRef<Record<string, number>>({});
+  const rowH = useRef<Record<string, number>>({});
+  const turnT0Ref = useRef<Record<string, number>>({});
+  const streamStatsRef = useRef<Record<string, { tok: number; first: number }>>({});
+  const lastGapRef = useRef<Record<string, number>>({});
   // настоящая высота содержимого: по ней доезжаем до низа без промахов
   const contentH = useRef(0);
 
@@ -1139,6 +1145,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       // Сообщение уходит в чат ДО любых проверок модели и сети: даже если
       // дальше ошибка, текст пользователя уже виден в переписке.
       const userMsgId = genId();
+      trace("ui", `отправка: ${content.length} симв, вложений ${attachments.length}, сессия ${String(sid).slice(0, 8)}, модель ${model?.modelName ?? "—"}`);
       dispatch({ type: "ADD_MSG", sessionId: sid, msg: { id: userMsgId, role: "user", content, ...(attachments.length ? { attachments: [...attachments] } : {}) } });
       setAttachments([]);
       setText("");
@@ -1276,6 +1283,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       let hadToolError = false;
       const ctrl = new AbortController();
       getRun(sid).ctrl = ctrl;
+      turnT0Ref.current[sid] = Date.now();
 
       const closeMsg = (id: string | null, patch: Record<string, unknown> = {}) => {
         if (id) dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: id, patch: { streaming: false, ...patch } });
@@ -1284,8 +1292,15 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       // Токены текста: создаём своё сообщение при первом токене; после тула
       // сообщение закрывается и следующий текст (итог) уходит в НОВОЕ сообщение —
       // поэтому текст агента всегда остаётся на своём месте в цепочке.
+      streamStatsRef.current[sid] = { tok: 0, first: 0 };
       const onToken = (tok: string) => {
         if (getRun(sid).stop) return;
+        const st = streamStatsRef.current[sid];
+        if (st && !st.first) {
+          st.first = Date.now();
+          trace("stream", `первый токен через ${st.first - (turnT0Ref.current[sid] ?? st.first)} мс`);
+        }
+        if (st) st.tok += 1;
         beat(sid);
         acc += tok;
         textAcc += tok;
@@ -1538,6 +1553,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       console.log(
         `[chat] ход: ${model.modelName} | инструментов: ${toolDefs.length} | рантайм: ${runtimeAvailable()}`,
       );
+      trace("turn", `ход начат: ${model.modelName} · инструментов ${toolDefs.length} · история ${chatMessages.length} сообщ. · max_tokens ${prefs.ctx ?? "авто"} · рассуждение ${prefs.reasoning ?? "по умолчанию"}`);
       if (runtimeAvailable() && toolDefs.length > 0) {
         await streamAgentChat(
           model,
@@ -1600,6 +1616,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         const stall = stallReasonRef.current[sid];
         delete stallReasonRef.current[sid];
         if (!stall) console.warn("[chat] ход упал мимо onError:", e?.message ?? e);
+        traceErr("ход агента", e, { стоп: getRun(sid).stop, сторож: stall ?? null });
         dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: userMsgId, patch: { failed: true } });
         if (!getRun(sid).stop) showError(stall || String(e?.message ?? e));
       } finally {
@@ -1607,6 +1624,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         toolBusyRef.current[sid] = false;
         markStreaming(sid, false);
         getRun(sid).ctrl = null;
+        const spent = Date.now() - (turnT0Ref.current[sid] ?? Date.now());
+        trace("turn", `ход закрыт: ${model.modelName} за ${Math.round(spent / 100) / 10} с, токенов стрима ${streamStatsRef.current[sid]?.tok ?? 0}`);
       }
     },
     [active, dispatch, model, setActive, scrollBottom, attachments, runSlashCommand, streamingSessions, prefs.ctx, prefs.reasoning],
@@ -2201,14 +2220,56 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             <Reanimated.View
               entering={FadeIn.duration(160)}
               exiting={FadeOut.duration(140)}
-              layout={LinearTransition.duration(180)}
+              // layout={LinearTransition} здесь стоил кадров: при каждом тике
+              // стрима Reanimated пересчитывал раскладку всех рядов сразу —
+              // отсюда «дёргается и лагает» на списке. Раскладку ведёт сам
+              // FlatList, анимация остаётся только на вход/выход.
               ref={(r: any) => {
                 const id = g.kind === "chain" ? g.msgs[g.msgs.length - 1]?.id : g.msg?.id;
                 if (id) rowRefs.current[id] = r;
               }}
               onLayout={(e) => {
                 const id = g.kind === "chain" ? g.msgs[g.msgs.length - 1]?.id : g.msg?.id;
-                if (id) rowY.current[id] = e.nativeEvent.layout.y;
+                if (!id) return;
+                const { y, height } = e.nativeEvent.layout;
+                rowY.current[id] = y;
+                rowH.current[id] = height;
+                // Диагностика «пустоты между сообщениями»: сравниваем верх этого
+                // ряда с низом предыдущего. Больше 40 px — это дыра в раскладке,
+                // а не отступ, и про неё надо знать без расспросов.
+                // Ряд, который «вырос» без текста: тело пузыря выше своего
+                // содержимого. Именно так выглядит дыра между сообщениями —
+                // видно по высоте ряда и длине текста в нём.
+                const gText = g.kind === "chain"
+                  ? g.msgs.reduce((n, m) => n + (m.content?.length ?? 0) + (m.thinking?.length ?? 0) + (m.toolOutput?.length ?? 0), 0)
+                  : (g.msg?.content?.length ?? 0) + (g.msg?.thinking?.length ?? 0) + (g.msg?.toolOutput?.length ?? 0);
+                if (height > 700) {
+                  trace("ui", `высокий ряд ${Math.round(height)} px · текста ${gText} симв · ${g.kind}${g.kind === "chain" ? ` · сообщений ${g.msgs.length}` : ""}`, {
+                    строк_примерно: Math.round(gText / 45),
+                    ожидаемо_px: Math.round((gText / 45) * 22) + 40,
+                  });
+                }
+                const prev = index > 0 ? chainGroups[index - 1] : null;
+                const prevId = prev
+                  ? prev.kind === "chain"
+                    ? prev.msgs[prev.msgs.length - 1]?.id
+                    : prev.msg?.id
+                  : null;
+                const py = prevId ? rowY.current[prevId] : undefined;
+                const ph = prevId ? rowH.current[prevId] : undefined;
+                if (py !== undefined && ph !== undefined) {
+                  const gap = Math.round(y - (py + ph));
+                  const key = `${prevId}>${id}`;
+                  if (gap > 40 && lastGapRef.current[key] !== gap) {
+                    lastGapRef.current[key] = gap;
+                    trace("ui", `разрыв ${gap} px между «${String(prevId).slice(0, 6)}» и «${String(id).slice(0, 6)}»`, {
+                      высота_предыдущего: Math.round(ph),
+                      высота_этого: Math.round(height),
+                      contentH: Math.round(contentH.current),
+                      listH: Math.round(listH.current),
+                    });
+                  }
+                }
               }}
             >
             <MsgRow

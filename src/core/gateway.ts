@@ -24,6 +24,7 @@ import { cleanMessagesForProvider, describeMessages } from "./bodyClean";
 import { wake, wakeKey } from "./keepAlive";
 import { addTurn, readUsage, resetTurn, turnLine, usageLine } from "./usageRead";
 import { costOf } from "./pricing";
+import { bodyStats, trace, traceErr } from "./trace";
 import type { Tokens } from "./usageRead";
 
 /** Потолки токенов в минуту, которые провайдер назвал в ошибке (на модель). */
@@ -663,6 +664,7 @@ async function streamAgentChatInner(
       const stepCost = costOf(u, model.modelName);
       console.log(usageLine(iter + 1, u, model.modelName, stepCost));
       addTurn(u, stepCost);
+      trace("turn", `шаг ${iter + 1}: вызовов ${r.calls.length}, текста ${String(r.text ?? "").length} симв, рассуждения ${String(r.reasoning ?? "").length} симв${stepCost !== null ? `, ≈ $${stepCost.toFixed(5)}` : ""}`);
       const key = model.modelName || "unknown";
       const prov = model.providerName ?? String(model.providerIdx ?? "");
       import("./usage").then((m) => m.recordUsage(key, prov, u)).catch(() => {});
@@ -830,8 +832,8 @@ async function streamAgentChatInner(
         // Каждый вызов — отдельная строка в журнале: по ним видно, сколько
         // шагов агент потратил на простую задачу и что именно он дёргал.
         const text = typeof out === "string" ? out : String((out as any)?.result ?? "");
-        const hint = String((args as any)?.command ?? (args as any)?.path ?? (args as any)?.file_path ?? "").slice(0, 60);
-        console.log(`[tool] ${name}(${hint}) → ${text.length} симв, ${Date.now() - t0} мс`);
+        const hint = String((args as any)?.command ?? (args as any)?.path ?? (args as any)?.file_path ?? "").slice(0, 120);
+        trace("tool", `${name}: ${hint || "—"} → ${text.length} симв за ${Date.now() - t0} мс`);
         return out;
       },
     });
@@ -1032,7 +1034,11 @@ export async function agentRequest(
           try { ctrl.abort(); } catch {}
         }, tmo.headerTimeout);
   let resp: Response;
+  const tSend = Date.now();
   try {
+    let host = "";
+    try { host = new URL(endpoint).host; } catch {}
+    trace("net", `→ попытка ${attempt + 1} · ${model.modelName} · ${host} · ${gem ? "gemini" : anth ? "anthropic" : "openai"}`, bodyStats(wireBody));
     resp = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(wireBody), signal: ctrl.signal });
   } catch (e: unknown) {
     if (headerExpired) {
@@ -1046,9 +1052,11 @@ export async function agentRequest(
     if (headerTimer) clearTimeout(headerTimer);
   }
 
+  trace("net", `← HTTP ${resp.status} за ${Date.now() - tSend} мс · попытка ${attempt + 1} · ${model.modelName}`);
   if (!resp.ok) {
     let body = "";
     try { body = await resp.text(); } catch {}
+    trace("err", `HTTP ${resp.status} · ${model.modelName}`, body.slice(0, 600));
     // Родной Gemini-эндпоинт мог не существовать (прокси, зеркало, шлюз):
     // тогда один раз пробуем OpenAI-совместимый путь, а не показываем
     // «провайдер не знает такую модель» на рабочей модели.
