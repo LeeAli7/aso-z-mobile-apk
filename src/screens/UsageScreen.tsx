@@ -15,7 +15,7 @@ export function UsageScreen({ navigation }: { navigation: any }) {
   const { theme } = useApp();
   const insets = useSafeAreaInsets();
   const [models, setModels] = useState<ModelUsage[]>([]);
-  const [total, setTotal] = useState({ promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0 });
+  const [total, setTotal] = useState({ promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0 });
 
   const load = useCallback(() => {
     getUsageSummary()
@@ -67,7 +67,7 @@ export function UsageScreen({ navigation }: { navigation: any }) {
               <View key={m.modelKey} style={{ paddingVertical: 12 }}>
                 <Text style={{ color: theme.text, fontSize: 13.5, fontFamily: fonts.mono }} numberOfLines={1}>{m.modelKey}</Text>
                 <Text style={{ color: theme.mute, fontSize: 11.5, marginTop: 3 }}>
-                  вход {fmt(m.promptTokens)} · выход {fmt(m.completionTokens)} · {fmt(m.calls)} запр.
+                  вход {fmt(m.promptTokens)} · из кэша {fmt(m.cachedTokens || 0)} · выход {fmt(m.completionTokens)} · {fmt(m.calls)} запр.
                 </Text>
               </View>
             ))
@@ -83,7 +83,7 @@ export function UsageScreen({ navigation }: { navigation: any }) {
                 async () => {
                   await clearUsage();
                   setModels([]);
-                  setTotal({ promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0 });
+                  setTotal({ promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0 });
                 },
               )
             }

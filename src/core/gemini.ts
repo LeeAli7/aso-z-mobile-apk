@@ -15,6 +15,8 @@
  * Gemini и разбираем его поток обратно.
  */
 
+import type { Tokens } from "./usageRead";
+
 type Any = any;
 
 /**
@@ -215,7 +217,7 @@ export interface GeminiResult {
   text: string;
   reasoning: string;
   calls: GeminiCall[];
-  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+  usage?: Tokens;
   finishReason: string | null;
   finished: boolean;
 }
@@ -285,6 +287,7 @@ export async function readGeminiStream(
         promptTokens: prompt,
         completionTokens: completion,
         totalTokens: Number(u.totalTokenCount ?? prompt + completion),
+        cachedTokens: Number(u.cachedContentTokenCount ?? 0),
       };
     }
   };

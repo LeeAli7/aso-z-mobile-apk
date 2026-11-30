@@ -8,6 +8,8 @@
  * путём: переводим наш OpenAI-совместимый запрос в их формат и обратно.
  */
 
+import type { Tokens } from "./usageRead";
+
 type Any = any;
 
 /** Это нативный Anthropic-эндпоинт? */
@@ -149,13 +151,27 @@ export function toAnthropicBody(body: Any): Any {
     }
   }
 
+  // Хвост беседы тоже кэшируем: каждый следующий шаг добавляет одно-два
+  // сообщения, остальное читается из кэша. Лимит Anthropic — 4 breakpoint.
+  const tail = merged[merged.length - 1];
+  if (tail && Array.isArray(tail.content) && tail.content.length) {
+    const lastBlock = tail.content[tail.content.length - 1];
+    if (lastBlock && typeof lastBlock === "object") lastBlock.cache_control = { type: "ephemeral" };
+  }
+
   const res: Any = {
     model: body?.model,
     max_tokens: Number(body?.max_tokens) > 0 ? Number(body.max_tokens) : 4096,
     messages: merged,
     stream: true,
   };
-  if (system.length) res.system = system.join("\n\n");
+  // Кэш промпта. Без cache_control Anthropic берёт полную цену за весь
+  // system+tools+историю на КАЖДОМ шаге агента. Один breakpoint на system,
+  // один на последнем инструменте и один на хвосте беседы — этого хватает:
+  // следующий шаг читает общий префикс за 10% цены.
+  if (system.length) {
+    res.system = [{ type: "text", text: system.join("\n\n"), cache_control: { type: "ephemeral" } }];
+  }
   if (body?.temperature != null) res.temperature = Math.max(0, Math.min(1, Number(body.temperature)));
 
   if (Array.isArray(body?.tools) && body.tools.length) {
@@ -171,6 +187,7 @@ export function toAnthropicBody(body: Any): Any {
       })
       .filter(Boolean);
     if (!res.tools.length) delete res.tools;
+    else res.tools[res.tools.length - 1].cache_control = { type: "ephemeral" };
   }
 
   return res;
@@ -183,7 +200,7 @@ export type AnthropicResult = {
   reasoning: string;
   calls: AnthropicCall[];
   finishReason: string | null;
-  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+  usage?: Tokens;
 };
 
 /**
@@ -204,6 +221,7 @@ export async function readAnthropicStream(
   let inThinking = false;
   // входные токены приходят в message_start, выходные — в message_delta
   let promptTokens = 0;
+  let cachedTokens = 0;
 
   const handle = (line: string) => {
     if (!line.startsWith("data:")) return;
@@ -224,6 +242,7 @@ export async function readAnthropicStream(
           Number(u.input_tokens ?? 0) +
           Number(u.cache_read_input_tokens ?? 0) +
           Number(u.cache_creation_input_tokens ?? 0);
+        cachedTokens = Number(u.cache_read_input_tokens ?? 0);
       }
       return;
     }
@@ -277,7 +296,12 @@ export async function readAnthropicStream(
             Number(u.cache_read_input_tokens ?? 0) +
             Number(u.cache_creation_input_tokens ?? 0);
         const completion = Number(u.output_tokens ?? 0);
-        result.usage = { promptTokens: prompt, completionTokens: completion, totalTokens: prompt + completion };
+        result.usage = {
+          promptTokens: prompt,
+          completionTokens: completion,
+          totalTokens: prompt + completion,
+          cachedTokens,
+        };
       }
       return;
     }

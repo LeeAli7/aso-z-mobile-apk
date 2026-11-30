@@ -22,6 +22,8 @@ import { looksLikeCodeDump } from "./codeDump";
 import { resolveTimeouts, humanMs, type TimeoutSettings } from "./timeouts";
 import { cleanMessagesForProvider, describeMessages } from "./bodyClean";
 import { wake, wakeKey } from "./keepAlive";
+import { readUsage, usageLine } from "./usageRead";
+import type { Tokens } from "./usageRead";
 
 /** Потолки токенов в минуту, которые провайдер назвал в ошибке (на модель). */
 const tpmLimits = new Map<string, number>();
@@ -525,7 +527,7 @@ export interface AgentRequestResult {
   /** Стрим завершился штатно ([DONE] или finish_reason stop/tool_calls). */
   finished?: boolean;
   /** Usage из SSE (если провайдер прислал) — для учёта токенов. */
-  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+  usage?: Tokens;
 }
 
 
@@ -640,9 +642,12 @@ async function streamAgentChatInner(
       callbacks.onToken(r.text);
     }
     if (r.reasoning) callbacks.onThinking?.(r.reasoning);
-    // Учёт токенов (Hermes: usage) — fire-and-forget, UI читает usage.ts
-    if (r.usage && (r.usage.totalTokens > 0 || r.usage.promptTokens > 0 || r.usage.completionTokens > 0)) {
+    // Учёт токенов (Hermes: usage) — fire-and-forget, UI читает usage.ts.
+    // Пишем каждый шаг в журнал: по нему видно, растёт ли цена из-за объёма
+    // истории и попадает ли префикс в кэш провайдера.
+    if (r.usage) {
       const u = r.usage;
+      console.log(usageLine(iter + 1, u, model.modelName));
       const key = model.modelName || "unknown";
       const prov = model.providerName ?? String(model.providerIdx ?? "");
       import("./usage").then((m) => m.recordUsage(key, prov, u)).catch(() => {});
@@ -1158,7 +1163,7 @@ export async function agentRequest(
   let streamEnded = false;
   let sawDone = false;
   let finishReason: string | null = null;
-  let usage: { promptTokens: number; completionTokens: number; totalTokens: number } | undefined;
+  let usage: Tokens | undefined;
 
   while (true) {
     let chunk: ReadableStreamReadResult<Uint8Array>;
@@ -1206,11 +1211,7 @@ export async function agentRequest(
         const obj = JSON.parse(line);
         const u = obj?.usage;
         if (u && typeof u === "object") {
-          usage = {
-            promptTokens: Number(u.prompt_tokens ?? u.promptTokens ?? 0) || 0,
-            completionTokens: Number(u.completion_tokens ?? u.completionTokens ?? 0) || 0,
-            totalTokens: Number(u.total_tokens ?? u.totalTokens ?? 0) || 0,
-          };
+          usage = readUsage(u) ?? usage;
         }
         const delta = obj?.choices?.[0]?.delta;
         if (!delta) continue;
@@ -1243,11 +1244,7 @@ export async function agentRequest(
       const obj = JSON.parse(tailLine.replace(/^data:\s*/, ""));
       const tu = (obj as any)?.usage;
       if (tu && typeof tu === "object") {
-        usage = {
-          promptTokens: Number(tu.prompt_tokens ?? tu.promptTokens ?? 0) || 0,
-          completionTokens: Number(tu.completion_tokens ?? tu.completionTokens ?? 0) || 0,
-          totalTokens: Number(tu.total_tokens ?? tu.totalTokens ?? 0) || 0,
-        };
+        usage = readUsage(tu) ?? usage;
       }
       const d = obj?.choices?.[0]?.delta;
       const fr = obj?.choices?.[0]?.finish_reason;
