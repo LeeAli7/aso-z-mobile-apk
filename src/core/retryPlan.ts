@@ -31,7 +31,7 @@ export function planRetry(o: {
   raw: string;
 }): RetryPlan {
   // Абсолютный предохранитель: больше 12 запросов на один вызов не делаем.
-  if (o.attempt >= 12) return { action: "fail", error: o.raw };
+  if (o.attempt >= 20) return { action: "fail", error: o.raw };
 
   if (o.limitTokens) {
     // Первый раз узнали потолок — следующая попытка пойдёт уже с уменьшенным

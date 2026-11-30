@@ -1047,6 +1047,18 @@ export async function agentRequest(
       );
     }
     if (signal.aborted) throw new Error("aborted");
+    // Транспортный сбой (сеть пропала, соединение сброшено, DNS) — это ровно
+    // тот случай, когда провайдер ошибки не давал, а запрос не дошёл. Как в
+    // OpenCode (model-retry: 10 попыток), повторяем МОЛЧА: пользователь не
+    // должен видеть «провайдер не ответил», если со второй попытки всё пошло.
+    const msg = e instanceof Error ? e.message : String(e);
+    if (attempt < 4) {
+      const wait = Math.round(Math.min(10_000, 1_500 * Math.pow(2, attempt)) * (0.85 + Math.random() * 0.3));
+      trace("net", `транспорт: ${msg} — повтор ${attempt + 1}/4 через ${(wait / 1000).toFixed(1)} с`);
+      await new Promise((r) => setTimeout(r, wait));
+      continue;
+    }
+    trace("err", `транспорт: ${msg} — попытки кончились (${attempt + 1})`);
     throw e;
   } finally {
     if (headerTimer) clearTimeout(headerTimer);
@@ -1116,6 +1128,20 @@ export async function agentRequest(
     }
     const raw = `HTTP ${resp.status}${body ? `: ${body.slice(0, 800)}` : ""}`;
     const info = classifyError(raw, "Ошибка запроса");
+    // Заголовок Retry-After важнее текста: провайдер прямо говорит, сколько
+    // ждать. Текст разбираем только если заголовка нет.
+    const raHeader = resp.headers.get("retry-after");
+    if (raHeader && (info.kind === "limit" || info.kind === "server")) {
+      const secs = Number(raHeader.trim());
+      if (Number.isFinite(secs) && secs > 0) info.retryAfterMs = Math.min(secs * 1000, 15 * 60_000);
+      else {
+        const at = Date.parse(raHeader);
+        if (Number.isFinite(at)) {
+          const ms = at - Date.now();
+          if (ms > 0) info.retryAfterMs = Math.min(ms, 15 * 60_000);
+        }
+      }
+    }
     if (info.kind === "limit") last429At = Date.now();
     // Решение «повторять или сдаваться» принимает planRetry: у ветки TPM был
     // безусловный continue, и если история уже не ужималась, приложение молотило

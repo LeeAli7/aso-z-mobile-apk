@@ -1117,11 +1117,14 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   );
 
   const sendText = useCallback(
-    async (raw: string, opts?: { sessionId?: string }) => {
+    async (raw: string, opts?: { sessionId?: string; resume?: boolean; resumeMsgId?: string }) => {
       const content = raw.trim();
+      // resume: продолжаем ОБОРВАННЫЙ ход с того места, где он встал —
+      // без нового сообщения пользователя и без перезапуска инструментов.
+      const resume = !!opts?.resume;
       // targetSession: крон-запуски идут в СВОЮ сессию, а не в открытую
       let sid = opts?.sessionId ?? active?.id;
-      if (!content || isStreaming(sid)) return;
+      if ((!content && !resume) || isStreaming(sid)) return;
       if (!sid) {
         sid = genId();
         dispatch({ type: "ADD_SESSION", session: {
@@ -1153,10 +1156,14 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       // Сообщение уходит в чат ДО любых проверок модели и сети: даже если
       // дальше ошибка, текст пользователя уже виден в переписке.
       const userMsgId = genId();
-      trace("ui", `отправка: ${content.length} симв, вложений ${attachments.length}, сессия ${String(sid).slice(0, 8)}, модель ${model?.modelName ?? "—"}`);
-      dispatch({ type: "ADD_MSG", sessionId: sid, msg: { id: userMsgId, role: "user", content, ...(attachments.length ? { attachments: [...attachments] } : {}) } });
-      setAttachments([]);
-      setText("");
+      if (resume) {
+        trace("ui", `продолжение хода: сессия ${String(sid).slice(0, 8)}, модель ${model?.modelName ?? "—"}`);
+      } else {
+        trace("ui", `отправка: ${content.length} симв, вложений ${attachments.length}, сессия ${String(sid).slice(0, 8)}, модель ${model?.modelName ?? "—"}`);
+        dispatch({ type: "ADD_MSG", sessionId: sid, msg: { id: userMsgId, role: "user", content, ...(attachments.length ? { attachments: [...attachments] } : {}) } });
+        setAttachments([]);
+        setText("");
+      }
 
       if (!model) {
         // Разные причины — разные слова. Раньше и «ещё грузится», и «моделей нет
@@ -1177,8 +1184,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
 
       markStreaming(sid, true);
       getRun(sid).stop = false;
-      // отправил сообщение — принудительно вниз, даже если читал историю выше
-      stickBottom(true);
+      // отправил сообщение — принудительно вниз, даже если читал историю выше.
+      // При продолжении обрывка НЕ дёргаем: человек остаётся там, где смотрел.
+      if (!resume) stickBottom(true);
 
       // Всё, что ниже, может бросить исключение (файлы вложений, подготовка
       // инструментов, сбой провайдера). Без этого блока флаг streaming
@@ -1233,10 +1241,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           prev.push(await buildHistoryMsg(m, []));
         }
       }
-      const history: ChatMessage[] = [
-        ...prev,
-        await buildHistoryMsg(null, attachParts, content),
-      ];
+      const history: ChatMessage[] = resume
+        ? prev
+        : [...prev, await buildHistoryMsg(null, attachParts, content)];
 
       // ── Контекст проекта (как в Kimi: выбрал проект → агент знает, о чём речь) ──
       const proj = cur?.projectId ? projects.find((p) => p.id === cur.projectId) : null;
@@ -1539,7 +1546,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           });
         }
         // Провал виден в чате: сообщение остаётся, рядом появляется «Повторить».
-        dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: userMsgId, patch: { failed: true } });
+        // При продолжении помечаем ТО ЖЕ сообщение, что и в прошлый раз, —
+        // вторая красная кнопка в цепочке не появляется.
+        dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: opts?.resumeMsgId ?? userMsgId, patch: { failed: true } });
         // Даже при сбое сохраняем то, что агент успел сделать: иначе следующий
         // ход начинается «с чистого листа» и модель отвечает «привет».
         if (Array.isArray(partial) && partial.length > 0) {
@@ -1637,7 +1646,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         if (!stall) console.warn("[chat] ход упал мимо onError:", e?.message ?? e);
         traceErr("ход агента", e, { стоп: getRun(sid).stop, сторож: stall ?? null });
         if (!getRun(sid).stop) void notifyTurnFailed({ sessionName: active?.name, reason: stall || String(e?.message ?? e), lang: state.lang });
-        dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: userMsgId, patch: { failed: true } });
+        dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: opts?.resumeMsgId ?? userMsgId, patch: { failed: true } });
         if (!getRun(sid).stop) showError(stall || String(e?.message ?? e));
       } finally {
         if (wd) clearInterval(wd);
@@ -1708,11 +1717,23 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const send = useCallback(() => {
     if (text.trim()) sendText(text);
   }, [text, sendText]);
-  // Повтор неудачной отправки: сообщение уходит из чата и отправляется заново.
+  // Повтор после сбоя.
+  //   • Если ход уже успел что-то сделать (есть сохранённая tool-история) —
+  //     ПРОДОЛЖАЕМ с того места: ничего не удаляем, не переспрашиваем, не
+  //     прокручиваем чат наверх, инструменты заново не выполняются.
+  //   • Если сообщение вообще не дошло до провайдера (нет истории) — обычная
+  //     повторная отправка.
   const retrySend = useCallback((m: Msg) => {
     if (!active || isStreaming(active.id)) return;
     const sid = active.id;
     hapticTap();
+    const hist = active.agentHistory ?? [];
+    if (hist.length > 0) {
+      trace("ui", `повтор = продолжение: история ${hist.length} сообщ., без перезапуска`);
+      dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: m.id, patch: { failed: false } });
+      void sendText("", { sessionId: sid, resume: true, resumeMsgId: m.id });
+      return;
+    }
     dispatch({ type: "DELETE_MSG", sessionId: sid, msgId: m.id });
     setTimeout(() => sendText(m.content, { sessionId: sid }), 0);
   }, [active, dispatch, sendText]);

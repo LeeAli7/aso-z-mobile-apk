@@ -175,7 +175,7 @@ export function classifyError(raw: string, fallbackTitle = ""): ErrorInfo {
       detailKey: after ? "err_limit_wait" : "err_limit_detail",
       params: after ? { n: Math.ceil(after / 1000) } : undefined,
       retryable: true,
-      maxAttempts: 2,
+      maxAttempts: 4,
       retryAfterMs: after,
     });
   }
@@ -216,7 +216,11 @@ export function classifyError(raw: string, fallbackTitle = ""): ErrorInfo {
     });
   }
 
-  if (/network|fetch failed|enotfound|econn|socket|нет соединения|offline|dns|unreachable/i.test(low)) {
+  if (
+    /network|fetch failed|enotfound|econn|socket|нет соединения|offline|dns|unreachable|terminated|premature close|other side closed|connection reset|unexpected eof/i.test(
+      low,
+    )
+  ) {
     return mk({
       kind: "net",
       code: "NET",
@@ -278,5 +282,7 @@ export function retryWaitMs(info: ErrorInfo, attempt: number): number {
   const base =
     info.kind === "limit" ? (attempt === 0 ? 6_000 : 15_000) : 1500 * Math.pow(2, attempt);
   const jitter = 0.85 + Math.random() * 0.3;
-  return Math.round(Math.min(20_000, base) * jitter);
+  // Минута — предел молчаливого ожидания: дольше человек решит, что приложение
+  // зависло. Дольше — пусть решит сам (кнопка «Повторить»).
+  return Math.round(Math.min(60_000, base) * jitter);
 }
