@@ -44,6 +44,10 @@ export function registerTool(spec: ToolSpec): void {
  * ChatScreen подписывается на этот колбэк, пока сессия открыта.
  */
 let sessionTitleSink: ((title: string) => void) | null = null;
+let sessionTitleGet: (() => string) | null = null;
+export function setSessionTitleGetter(fn: (() => string) | null): void {
+  sessionTitleGet = fn;
+}
 export function setSessionTitleSink(fn: ((title: string) => void) | null): void {
   sessionTitleSink = fn;
 }
@@ -571,6 +575,11 @@ registerTool({
     const title = String(args?.title ?? "").replace(/\s+/g, " ").replace(/^["'«»]+|["'«»]+$/g, "").trim();
     if (!title) return "Ошибка: пустое название.";
     if (!sessionTitleSink) return "Ошибка: активная сессия не найдена.";
+    // Уже так называется — не дёргаем состояние и не плодим «переименований».
+    const cur = String(sessionTitleGet?.() ?? "").trim();
+    if (cur && cur.toLowerCase() === title.toLowerCase()) {
+      return `Сессия уже называется «${cur}» — имя не меняю.`;
+    }
     sessionTitleSink(title.slice(0, 60));
     return `Сессия переименована: ${title.slice(0, 60)}`;
   },

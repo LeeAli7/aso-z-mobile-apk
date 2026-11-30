@@ -35,7 +35,15 @@ export function isGemini(baseUrl: string): boolean {
 /** Базовый адрес v1beta без хвостов `/openai`, `/v1beta/...`. */
 export function geminiBase(baseUrl: string): string {
   let u = String(baseUrl || "").trim().replace(/\/+$/, "");
-  u = u.replace(/\/v1beta\/openai$/i, "").replace(/\/v1beta$/i, "").replace(/\/v1$/i, "");
+  // Base URL может быть записан как OpenAI-совместимый адрес целиком:
+  //   .../v1beta/openai/chat/completions  →  .../v1beta
+  // Раньше срезались только хвосты /v1beta/openai, а /chat/completions оставался,
+  // и родной путь получался вида
+  //   /v1beta/openai/chat/completions/models/gemini-…:streamGenerateContent → 404.
+  // Ровно это и убивало Gemini после переключения с Groq.
+  u = u.replace(/\/chat\/completions$/i, "").replace(/\/completions$/i, "");
+  u = u.replace(/\/openai$/i, "");
+  u = u.replace(/\/v1beta$/i, "").replace(/\/v1$/i, "");
   if (/generativelanguage\.googleapis\.com$/i.test(u)) u += "/v1beta";
   return u;
 }

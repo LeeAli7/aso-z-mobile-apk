@@ -47,7 +47,7 @@ import { ModelInfo, streamChat, streamAgentChat, ChatMessage, ChatPart, AgentToo
 import { buildAttachmentParts } from "../core/attachments";
 import { sanitizeToolHistory } from "../core/history";
 import { suggestSessionTitle } from "../core/sessionTitle";
-import { setSessionTitleSink } from "../core/tools";
+import { setSessionTitleGetter, setSessionTitleSink } from "../core/tools";
 import { getToolDefs, getToolDefsGated } from "../core/tools";
 import { registerBg, unregisterBg } from "../core/background";
 import { claimDueJobs, setJobResult } from "../core/cron";
@@ -900,6 +900,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     })();
   }, [active, model, dispatch]);
 
+  const sessionsRef = useRef(state.sessions);
+  sessionsRef.current = state.sessions;
+
   // Агент переименовывает текущую сессию инструментом rename_session:
   // имя считается ручным и автонеймом больше не перебивается.
   useEffect(() => {
@@ -912,7 +915,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         patch: { name: title, titleAuto: true, titleEdited: true },
       });
     });
-    return () => setSessionTitleSink(null);
+    // Читаем имя через ref: иначе эффект перезапускался бы на каждое сообщение.
+    setSessionTitleGetter(() => String(sessionsRef.current.find((s) => s.id === sid)?.name ?? ""));
+    return () => { setSessionTitleSink(null); setSessionTitleGetter(null); };
   }, [active?.id, dispatch]);
 
   // Смена сессии — сразу к последнему сообщению. Никакой шторки и чёрного
@@ -1627,7 +1632,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             onError,
           },
           ctrl.signal,
-          { projectId: proj?.id, cwd: proj ? projectDirPath(proj.id) : undefined, onToolProgress: (msg) => { beat(sid); if (!getRun(sid).stop) setToolNote(msg); } },
+          { projectId: proj?.id, cwd: proj ? projectDirPath(proj.id) : undefined, sessionTitle: cur?.name, onToolProgress: (msg) => { beat(sid); if (!getRun(sid).stop) setToolNote(msg); } },
         );
       } else {
         console.warn("[chat] ход БЕЗ инструментов — модель может прислать код текстом вместо файла");

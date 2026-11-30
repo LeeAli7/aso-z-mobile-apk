@@ -506,6 +506,8 @@ export interface AgentRunOptions {
   projectId?: string;
   cwd?: string;
   onToolProgress?: (msg: string) => void;
+  /** Текущее имя чата: модель должна видеть, что он уже назван. */
+  sessionTitle?: string;
 }
 
 /**
@@ -600,6 +602,14 @@ async function streamAgentChatInner(
     }
     // Промпт модели (или проекта) добавляем К базовому, а не вместо него:
     // раньше при пустом systemPrompt у модели не было ни правил, ни списка тулов.
+    // Имя чата модель должна ВИДЕТЬ. Иначе правило 11a («первым действием
+    // назови чат») срабатывает повторно посреди работы, и уже названная сессия
+    // переименовывается ещё раз — со стороны это выглядит как «она не помнит,
+    // что уже переименовалась».
+    const st = String(options?.sessionTitle ?? "").trim();
+    sys += st
+      ? `\n\n11c. У ЭТОГО ЧАТА УЖЕ ЕСТЬ ИМЯ: «${st}». rename_session НЕ вызывай: имя задано, повторное переименование только путает. Правило 11a к этому чату не применяется. Переименуй лишь если пользователь прямо попросил или разговор полностью сменил тему.`
+      : `\n\n11c. У этого чата ещё нет имени — первым действием вызови rename_session (правило 11a).`;
     if (model.systemPrompt) sys = sys + "\n\n" + model.systemPrompt;
     const sysIdx = messages.findIndex((m: any) => m.role === "system");
     if (sysIdx === -1) messages = [{ role: "system", content: sys }, ...messages];
