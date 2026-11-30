@@ -95,6 +95,8 @@ export interface RetryInfo {
 
 export interface StreamCallbacks {
   onToken: (text: string) => void;
+  /** Название текущего шага работы (строка состояния вместо «Думаю»). */
+  onStep?: (label: string) => void;
   /** Провайдер отказал, ждём перед повтором. */
   onRetry?: (info: RetryInfo) => void;
   /** Повторы закончились (успех или окончательная ошибка). */
@@ -103,6 +105,65 @@ export interface StreamCallbacks {
   onThinking?: (text: string) => void;
   onDone: (cleanText: string) => void;
   onError: (message: string) => void;
+}
+
+/**
+ * Строка состояния, которой агент сам подписывает каждый шаг.
+ *
+ * Формат придуман так, чтобы НЕ стоить ни одного лишнего запроса: это первая
+ * строка того же ответа модели, а не отдельный вызов инструмента. Модели
+ * разрешены варианты маркера (‹шаг›, ::шаг, [шаг]) — за кавычки в разных
+ * провайдерах ручаться нельзя.
+ */
+const STEP_LINE =
+  /^[ \t]*(?:‹[ \t]*шаг[ \t]*›|::[ \t]*шаг|\[[ \t]*шаг[ \t]*\]|«[ \t]*шаг[ \t]*»)[ \t]*[:.\-–—]?[ \t]*(.+)$/im;
+
+/**
+ * Живой стрим: первые символы держим, пока не станет ясно, маркер это или
+ * текст. Иначе «‹шаг› …» успевал мигнуть в чате до того, как его срежут.
+ */
+export function makeStepSplitter(
+  emit: (text: string) => void,
+  onStep?: (label: string) => void,
+): { push: (chunk: string) => void; finish: () => void } {
+  let head = "";
+  let open = true;
+  const flush = () => {
+    if (!open) return;
+    open = false;
+    const step = parseStepMarker(head);
+    if (step) {
+      onStep?.(step.label);
+      if (step.rest) emit(step.rest);
+    } else if (head) emit(head);
+    head = "";
+  };
+  return {
+    push(chunk: string) {
+      if (!open) { emit(chunk); return; }
+      head += chunk;
+      if (head.includes("\n") || head.length > 90) flush();
+    },
+    finish() { flush(); },
+  };
+}
+
+export function parseStepMarker(text: string): { label: string; rest: string } | null {
+  if (!text) return null;
+  const m = text.match(STEP_LINE);
+  if (!m) return null;
+  const label = String(m[1] ?? "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[.,;:!]+$/, "")
+    .slice(0, 48);
+  if (!label) return null;
+  const rest = text
+    .slice(m.index ?? 0)
+    .slice(m[0].length)
+    .replace(/^[ \t]*\n+/, "")
+    .replace(/^[ \t]+/, "");
+  return { label, rest };
 }
 
 /**
@@ -126,6 +187,7 @@ export const ASOAI_SYSTEM_PROMPT = [
   "11a. ПЕРВОЕ ДЕЙСТВИЕ В НОВОМ ЧАТЕ — ИМЯ. Как только пользователь дал конкретную задачу (а не «привет»), сразу вызови rename_session с коротким именем по сути задачи (2–5 слов, на языке диалога) — ДО любых других инструментов и до ответа. Потом делай работу. Не откладывай переименование на конец: если ход оборвётся, имя уже будет. Если тема разговора потом сменилась — переименуй ещё раз.",
   "11b. ДОВЕРЯЙ СРЕДЕ. Она уже настроена и работает: терминал, python3, git, сеть. Не проверяй окружение «на всякий случай» и не вызывай 5 инструментов, чтобы убедиться, что можно работать, — это лишние токены и время. Первый вызов должен делать РАБОТУ (или rename_session), а не разведку. Разведка допустима, только когда без неё задачу не выполнить (например, надо узнать, какие файлы уже есть в конкретной папке).",
   "11c. МИНИМУМ ШАГОВ. Каждый шаг — это полная история заново и деньги пользователя. Простую задачу делай за 1–3 вызова: записал файл — проверил один раз (`ls -l <файл>` или `cat`) и ответил. Не делай «на всякий случай» повторных `ls`, `pwd`, `cat` того же файла, не разбивай одну команду на три. Если задача большая — группируй независимые команды в ОДИН вызов через `;`/`&&`, а не по одной.",
+  "11d. СТРОКА СОСТОЯНИЯ. Каждый ответ начинай первой строкой «‹шаг› 2–5 слов о том, что делаешь прямо сейчас» — например ‹шаг› пишу калькулятор, ‹шаг› проверяю сборку, ‹шаг› читаю журнал. Пиши её и тогда, когда вызываешь инструмент: это часть того же ответа, отдельный инструмент для этого НЕ нужен и запрещён. Пользователь видит эту строку вместо слов «Думаю»; в сам чат она не попадает. Не повторяй один и тот же шаг дважды подряд — формулируй по факту.",
   "12. Не спрашивай «хотите, я сделаю?» — делай. После выполнения дай краткое резюме (2-4 предложения).",
   "13. Уточняющий вопрос — это ПОСЛЕДНЕЕ средство, а не первое. Сначала попробуй выполнить сам: посмотри файлы, окружение, вывод команд. Спрашивай только если без ответа пользователя задача РЕАЛЬНО неоднозначна (например, какую из двух одинаково названных папок удалить) — и тогда задай ОДИН короткий вопрос с вариантами, а не список вопросов. Если можешь выбрать разумный вариант по умолчанию — выбирай и говори какой.",
   "15. ФОРМАТ КОМАНД. Инструменты вызываются ТОЛЬКО как function call: имя строго из списка выше, аргументы — один валидный JSON-объект по схеме инструмента. НЕ пиши команды текстом — ни `run: ls`, ни `command(ls)`, ни <tool>ls</tool>, ни блоком ```bash с расчётом на выполнение: приложение понимает только настоящие вызовы. Если подходящего инструмента нет — скажи словами, что нужно сделать, и не притворяйся, что выполнил. Независимые вызовы делай ОДНИМ шагом (несколько вызовов в одном ответе), зависимые — по очереди: меньше шагов — быстрее и дешевле.",
@@ -242,6 +304,9 @@ async function streamChatInner(
   if (model.systemPrompt && !messages.some((m) => m.role === "system")) {
     messages = [{ role: "system", content: model.systemPrompt }, ...messages];
   }
+
+  // Строка состояния: первая строка ответа уходит в UI отдельно, в чат — нет.
+  const emitText = makeStepSplitter(callbacks.onToken, callbacks.onStep);
 
   // Retry на транзиентные ошибки (exponential backoff 1.5с → 3с → 6с).
   for (let attempt = 0; ; attempt++) {
@@ -402,7 +467,7 @@ async function streamChatInner(
             const safe = parseDsmlCalls(full).stripped;
             if (safe.length < sentSafe) sentSafe = safe.length;
             const newPart = safe.slice(sentSafe);
-            if (newPart) callbacks.onToken(newPart);
+            if (newPart) emitText.push(newPart);
             sentSafe = safe.length;
           }
           // reasoning — ОТДЕЛЬНЫМ потоком: финал в cleanText целиком, в thinking не течёт.
@@ -433,7 +498,7 @@ async function streamChatInner(
           const safe = parseDsmlCalls(full).stripped;
           if (safe.length < sentSafe) sentSafe = safe.length;
           const newPart = safe.slice(sentSafe);
-          if (newPart) callbacks.onToken(newPart);
+          if (newPart) emitText.push(newPart);
           sentSafe = safe.length;
         }
         // reasoning — отдельным потоком (см. выше): финал и думалка не смешиваются.
@@ -502,7 +567,14 @@ async function streamChatInner(
       continue;
     }
 
-    callbacks.onDone(parseDsmlCalls(resText || "").stripped);
+    emitText.finish();
+    let fin = parseDsmlCalls(resText || "").stripped;
+    const finStep = parseStepMarker(fin);
+    if (finStep) {
+      callbacks.onStep?.(finStep.label);
+      fin = finStep.rest;
+    }
+    callbacks.onDone(fin);
     return;
   }
 }
@@ -526,6 +598,8 @@ export interface AgentToolCall {
 
 export interface AgentCallbacks {
   onToken: (text: string) => void;
+  /** Название текущего шага работы (строка состояния вместо «Думаю»). */
+  onStep?: (label: string) => void;
   /** Провайдер отказал, ждём перед повтором. */
   onRetry?: (info: RetryInfo) => void;
   /** Повторы закончились (успех или окончательная ошибка). */
@@ -701,6 +775,16 @@ async function streamAgentChatInner(
       });
       callbacks.onRetryEnd?.();
       if (r.toolChoiceRejected) toolChoiceRejected = true;
+      // Первая строка — название шага. Забираем её в строку состояния и
+      // вычищаем из ответа ДО истории и ДО чата: модель не должна видеть
+      // собственный маркер в контексте, а пользователь — в сообщении.
+      {
+        const step = parseStepMarker(r.text ?? "");
+        if (step) {
+          callbacks.onStep?.(step.label);
+          r.text = step.rest;
+        }
+      }
     } catch (e: any) {
       if (ctrl.signal.aborted) {
         callbacks.onDone(lastText, messages);

@@ -38,6 +38,7 @@ import { ModelPickerPopover } from "../components/ModelPickerPopover";
 import RecTimer from "../components/RecTimer";
 import { WaitLabel } from "../components/WaitLabel";
 import { RetryBar } from "../components/RetryBar";
+import { toolsToFail } from "../core/turnState";
 import type { RetryInfo } from "../core/gateway";
 import { DEFAULT_PREFS, loadPrefs, savePrefs, type ModelPrefs } from "../core/modelPrefs";
 import { ApertureSpin } from "../design-system/components/ApertureMark";
@@ -128,6 +129,21 @@ function fadeStopsDown(bg: string): FadeStops {
 }
 
 /** Причина повтора → ключ подписи. */
+/** Если модель не прислала строку шага — подпись берём из самого инструмента. */
+const TOOL_STEP: Record<string, string> = {
+  run_command: "step_command",
+  write_file: "step_write",
+  read_file: "step_read",
+  list_files: "step_list",
+  web_search: "step_search",
+  rename_session: "step_rename",
+  todo: "step_plan",
+  memory: "step_memory",
+  delegate_task: "step_delegate",
+  skill_view: "step_skill",
+  skill_manage: "step_skill",
+};
+
 const RETRY_REASON = {
   limit: "retry_limit",
   overload: "retry_overload",
@@ -237,6 +253,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const [toolNote, setToolNote] = useState<string | null>(null);
   // Ожидание перед повтором: строка над капсулой (макет F4).
   const [retry, setRetry] = useState<RetryInfo | null>(null);
+  // Текущий шаг работы: «пишу калькулятор», «проверяю сборку»…
+  const [step, setStep] = useState<{ sid: string; label: string } | null>(null);
   // Высота капсулы: от неё зависит, сколько окна повтора уходит внутрь неё.
   const [capH, setCapH] = useState(60);
 
@@ -862,6 +880,13 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     }, 60);
   };
   const scrollBottom = () => stickBottom();
+  // Строка повтора вылезает над капсулой: последнее сообщение (и строка
+  // ожидания) не должны оказаться под ней — сразу подтягиваем чат.
+  useEffect(() => {
+    // force: строку повтора нельзя показать поверх читаемого текста — даже
+    // если пользователь чуть отлистнул вверх, подтягиваем к последнему шагу.
+    if (retry) stickBottom(true);
+  }, [retry]);
 
   // модель ещё не выдала ни одного токена — вместо пустого пузыря показываем
   // пульс капсулы; как только пошёл текст, индикатор исчезает
@@ -1421,6 +1446,10 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         if (getRun(sid).stop) return;
         beat(sid);
         usedTools.add(call.name);
+        {
+          const key = TOOL_STEP[call.name];
+          if (key) setStep({ sid, label: t(key as Parameters<typeof t>[0]) });
+        }
         toolBusyRef.current[sid] = true;
         let label = "выполняю " + call.name;
         try {
@@ -1550,8 +1579,12 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         if (/^aborted$/i.test(String(err ?? "").trim())) return; // это сторож, он объяснит сам
         closeMsg(thinkId);
         thinkId = null;
-        // висящие карточки инструментов не должны пульсировать после ошибки
-        for (const tid of toolIds) {
+        // Красный = «эта команда провалилась», и ничего больше. Завершённые
+        // команды остаются обычными: раньше здесь красились ВСЕ тулы хода, и
+        // после обрыва цепочки готовые команды выглядели как ошибки. Гасим
+        // только те, что ещё висят в работе (loading).
+        const doneMsgs = sessionsRef.current.find((s) => s.id === sid)?.messages ?? [];
+        for (const tid of toolsToFail(doneMsgs, toolIds)) {
           dispatch({
             type: "UPDATE_MSG", sessionId: sid, msgId: tid,
             patch: { toolState: "error" },
@@ -1614,6 +1647,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             onToolResult,
             onRetry: setRetry,
             onRetryEnd: () => setRetry(null),
+            onStep: (label) => setStep({ sid, label }),
             onDone: (finalText, messages) => {
               void finalize(finalText);
               // ── Сохраняем полную tool-историю хода (как Hermes messages[]):
@@ -1658,6 +1692,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           onThinking,
           onRetry: setRetry,
           onRetryEnd: () => setRetry(null),
+          onStep: (label) => setStep({ sid, label }),
           onDone: (clean) => { void finalize(clean || acc); },
           onError,
         }, ctrl.signal, { maxTokens: prefs.ctx, reasoning: prefs.reasoning });
@@ -1677,6 +1712,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         toolBusyRef.current[sid] = false;
         markStreaming(sid, false);
         setRetry(null);
+        setStep(null);
         getRun(sid).ctrl = null;
         const spent = Date.now() - (turnT0Ref.current[sid] ?? Date.now());
         trace("turn", `ход закрыт: ${model.modelName} за ${Math.round(spent / 100) / 10} с, токенов стрима ${streamStatsRef.current[sid]?.tok ?? 0}`);
@@ -2236,7 +2272,10 @@ export function ChatScreen({ navigation }: { navigation: any }) {
                 <View style={{ marginRight: 9 }}>
                   <ApertureSpin size={22} color={theme.text} cycle={1080} min={0.14} />
                 </View>
-                <WaitLabel active={waitingFirst} />
+                <WaitLabel
+                  active={waitingFirst}
+                  text={step && step.sid === (active?.id ?? "") ? step.label : t("step_default")}
+                />
               </View>
             ) : null
           }
@@ -2252,7 +2291,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             paddingTop: insets.top + 96,
             // капсула ввода плавает поверх списка: оставляем ровно её высоту,
             // чтобы последнее сообщение можно было доскроллить над капсулой
-            paddingBottom: compPadBottom + 80,
+            paddingBottom: compPadBottom + 112 + (retry ? 52 : 0),
           }}
           onLayout={(e) => {
             listH.current = e.nativeEvent.layout.height;
