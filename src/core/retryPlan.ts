@@ -86,30 +86,33 @@ export function planBudget(o: {
   toolsTokens: number;
   /** Системный промпт, токены. */
   sysTokens: number;
-  /** История, символы (переводим в токены ~3.5 символа на токен). */
+  /** История, символы (переводим в токены по курсу charsPerToken). */
   historyChars: number;
+  /**
+   * Сколько символов приходится на токен. 3.5 верно для английского, но
+   * русский текст и JSON инструментов дают ~2.2–2.8, и провайдер считал
+   * запрос больше потолка при нашей «влезающей» оценке → тот же 413 по кругу.
+   * Курс подтягивается по факту (см. «Requested N» в ответе провайдера).
+   */
+  charsPerToken?: number;
 }): { maxOut: number; historyBudget?: number } {
   // Потолок неизвестен: 8192. Меньший потолок обрезает аргументы write_file
   // на больших файлах (битый JSON → модель бросает инструмент и присылает код
   // в чат), а это хуже одного честного 413, после которого лимит уже известен.
   if (!o.tpm) return { maxOut: 8192 };
 
+  const cpt = o.charsPerToken && o.charsPerToken > 1 ? o.charsPerToken : 3.5;
   const fixed = o.toolsTokens + o.sysTokens;
-  const histTokens = Math.ceil(Math.max(0, o.historyChars) / 3.5);
+  const histTokens = Math.ceil(Math.max(0, o.historyChars) / cpt);
   // Ответ — не больше 40 % потолка и не больше 4096.
-  let maxOut = Math.min(4096, Math.max(512, Math.floor(o.tpm * 0.4)));
-  // Всё вместе должно влезть с запасом ~200 токенов на разметку.
-  const over = fixed + histTokens + maxOut + 200 - o.tpm;
-  if (over > 0) {
-    // сначала режем ответ, но не ниже 512
-    const cut = Math.min(over, maxOut - 512);
-    maxOut -= cut;
-    const rest = over - cut;
-    if (rest > 0) {
-      // потом историю — до 400 токенов, ниже смысла нет
-      const room = o.tpm - fixed - maxOut - 200;
-      return { maxOut, historyBudget: Math.max(400, room) };
-    }
+  const maxOut = Math.min(4096, Math.max(512, Math.floor(o.tpm * 0.4)));
+  // ВХОД должен влезть сам по себе: если история съедает всё, провайдер отвечает
+  // 413 «Request too large» независимо от max_tokens (реальный случай Groq:
+  // вход 7383 при потолке 8000). Поэтому сначала освобождаем место под ответ,
+  // и только потом — под историю.
+  const inputCap = o.tpm - fixed - maxOut - 200;
+  if (histTokens > inputCap) {
+    return { maxOut, historyBudget: Math.max(300, inputCap) };
   }
   return { maxOut };
 }

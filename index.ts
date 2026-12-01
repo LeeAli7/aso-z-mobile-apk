@@ -21,6 +21,20 @@ proc?.on?.('unhandledRejection', (r: any) => {
   traceErr('необработанный промис', r?.reason ?? r);
 });
 
+// LogBox печатает только строку («TypeError: undefined is not a function»),
+// без места — по такому сообщению причину не найти. Дописываем стек в журнал,
+// чтобы следующее падение сразу показывало файл и строку.
+const _consoleError = console.error.bind(console);
+console.error = (...args: any[]) => {
+  try {
+    const e = args.find((a) => a instanceof Error) as Error | undefined;
+    if (e?.stack) {
+      trace('app', 'console.error: ' + e.stack.split("\n").slice(0, 5).map((l) => l.trim()).join(" ← "));
+    }
+  } catch {}
+  _consoleError(...args);
+};
+
 trace('app', 'приложение стартовало');
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);

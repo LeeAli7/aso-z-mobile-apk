@@ -1114,7 +1114,8 @@ export async function agentRequest(
     endpoint = `${config.apiBase}/api/mobile/gw?url=${encodeURIComponent(endpoint)}`;
   }
   let tpmTries = 0;
-  const toolsTokens = Math.ceil(JSON.stringify(tools).length / 3.5);
+  // Курс «символы → токены» подтягивается по фактическому счёту провайдера.
+  let cpt = 3.5;
   const headers: Record<string, string> = gem
     ? geminiHeaders(model.apiKey)
     : anth
@@ -1135,12 +1136,14 @@ export async function agentRequest(
     const knownTpm = tpmLimits.get(key);
     const knownOut = outLimits.get(key) ?? 8192;
     if (!knownTpm) prefetchMaxOut(model);
+    const toolsTokens = Math.ceil(JSON.stringify(tools).length / cpt);
     const historyChars = messages.reduce(
       (s: number, m: any) => s + (typeof m.content === "string" ? m.content.length : 1_200),
       0,
     );
     const budget = planBudget({
       tpm: knownTpm,
+      charsPerToken: cpt,
       toolsTokens,
       sysTokens: Math.ceil(String(model.systemPrompt ?? "").length / 3.5),
       historyChars,
@@ -1311,7 +1314,34 @@ export async function agentRequest(
     // Решение «повторять или сдаваться» принимает planRetry: у ветки TPM был
     // безусловный continue, и если история уже не ужималась, приложение молотило
     // один и тот же запрос всю ночь (3703 попытки, дневная квота Groq в ноль).
-    const shrunk = info.limitTokens ? shrinkMessages(messages, info.limitTokens) : null;
+    // Провайдер назвал, сколько токенов насчитал («Requested 8282» при лимите
+    // 8000). Значит наша оценка была оптимистичной — уточняем курс, иначе
+    // повтор уходит с тем же размером и снова получает 413.
+    {
+      const req = Number(/requested\D{0,6}(\d{3,})/i.exec(raw)?.[1] ?? 0);
+      const lim = info.limitTokens ?? 0;
+      if (req > 0 && lim > 0 && req > lim) {
+        const chars =
+          messages.reduce(
+            (s: number, m: any) => s + (typeof m.content === "string" ? m.content.length : 1_200),
+            0,
+          ) +
+          JSON.stringify(tools).length +
+          String(model.systemPrompt ?? "").length;
+        const real = chars / req;
+        if (Number.isFinite(real) && real > 1) {
+          cpt = Math.max(1.6, Math.min(cpt, real * 0.92));
+          console.warn(
+            `[gateway] счёт провайдера: ${req} ток при лимите ${lim} — курс ${real.toFixed(2)} симв/ток, режем до ${cpt.toFixed(2)}`,
+          );
+        }
+      }
+    }
+    // Бюджет входа — не весь потолок: ответу тоже нужно место, иначе «ужали
+    // до лимита» ничего не ужимает и повтор уходит того же размера.
+    const shrunk = info.limitTokens
+      ? shrinkMessages(messages, Math.max(400, Math.round(info.limitTokens * 0.55)))
+      : null;
     const reduced = shrunk
       ? JSON.stringify(shrunk).length < JSON.stringify(messages).length * 0.95
       : false;
