@@ -34,6 +34,9 @@ export interface Msg {
   thinking?: string;
   /** Карточка инструмента (терминал/файл/поиск) — как в Kimi. */
   tool?: string;
+  /** Имя инструмента и сырые аргументы — из них считается дифф правки файла. */
+  toolName?: string;
+  toolArgs?: string;
   toolState?: "loading" | "done" | "error";
   /** Вывод/ход команды или действия агента — раскрывается как раздумья. */
   toolOutput?: string;

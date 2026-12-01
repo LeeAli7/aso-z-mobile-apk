@@ -1466,7 +1466,15 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         dispatch({
           type: "ADD_MSG",
           sessionId: sid,
-          msg: { id: tid, role: "assistant", content: "", tool: label, toolState: "loading" },
+          msg: {
+            id: tid,
+            role: "assistant",
+            content: "",
+            tool: label,
+            toolName: call.name,
+            toolArgs: call.arguments,
+            toolState: "loading",
+          },
         });
       };
       // Тул завершён: гасим пульсацию, показываем результат.
@@ -2386,6 +2394,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             <MsgRow
               g={g}
               sig={groupSig(g)}
+              t={t}
               isLast={index === chainGroups.length - 1}
               theme={theme}
               onDetail={setDetailTarget}
@@ -3098,7 +3107,7 @@ function fileIconName(name?: string): AppIconName {
 }
 
 
-function Bubble({ msg, theme, onCopy, onShare, onEdit, onLongPress, showActions, onOpenDetail, retry }: { msg: Msg; theme: any; onCopy: () => void; onShare: () => void; onEdit?: () => void; onLongPress?: (e?: any) => void; showActions?: boolean; onOpenDetail?: (m: Msg) => void; retry?: React.ReactNode }) {
+function Bubble({ msg, theme, t, onCopy, onShare, onEdit, onLongPress, showActions, onOpenDetail, retry }: { msg: Msg; theme: any; t?: (key: any, params?: any) => string; onCopy: () => void; onShare: () => void; onEdit?: () => void; onLongPress?: (e?: any) => void; showActions?: boolean; onOpenDetail?: (m: Msg) => void; retry?: React.ReactNode }) {
   const user = msg.role === "user";
   const align: "flex-end" | "flex-start" = user ? "flex-end" : "flex-start";
   // Kimi: юзер — синяя капсула справа; ассистент — БЕЗ рамки, чистый текст слева
@@ -3119,7 +3128,16 @@ function Bubble({ msg, theme, onCopy, onShare, onEdit, onLongPress, showActions,
   if (msg.tool) {
     return (
       <View style={containerStyle}>
-        <ToolCard tool={msg.tool} state={msg.toolState ?? "loading"} output={msg.toolOutput} theme={theme} onOpen={() => onOpenDetail?.(msg)} />
+        <ToolCard
+          tool={msg.tool}
+          state={msg.toolState ?? "loading"}
+          output={msg.toolOutput}
+          theme={theme}
+          onOpen={() => onOpenDetail?.(msg)}
+          name={msg.toolName}
+          args={msg.toolArgs}
+          t={t}
+        />
       </View>
     );
   }
@@ -3252,9 +3270,9 @@ function groupSig(g: any): string {
  */
 const MsgRow = React.memo(
   function MsgRow({
-    g, isLast, theme, onDetail, onCopy, onShare, onEdit, onLongPress, onRetry,
+    g, isLast, theme, onDetail, onCopy, onShare, onEdit, onLongPress, onRetry, t,
   }: {
-    g: any; sig: string; isLast: boolean; theme: any;
+    g: any; sig: string; isLast: boolean; theme: any; t: (key: any, params?: any) => string;
     onDetail: (m: Msg) => void;
     onCopy: (m: Msg) => void; onShare: (m: Msg) => void;
     onEdit: (m: Msg) => void; onLongPress: (m: Msg, x?: number, y?: number) => void;
@@ -3285,6 +3303,9 @@ const MsgRow = React.memo(
                 output={m.toolOutput}
                 theme={theme}
                 onOpen={() => onDetail(m)}
+                name={m.toolName}
+                args={m.toolArgs}
+                t={t}
                 bare
               />
             ))}
@@ -3310,6 +3331,7 @@ const MsgRow = React.memo(
       <Bubble
         msg={msg}
         theme={theme}
+        t={t}
         onCopy={() => onCopy(msg)}
         onShare={() => onShare(msg)}
         onEdit={() => onEdit(msg)}

@@ -9,6 +9,8 @@ import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { AppIcon, AppIconName } from "../../design-system/components/AppIcon";
 import { fonts } from "../../theme/tokens";
+import { DiffCard } from "./DiffCard";
+import { diffForTool } from "../../core/diff";
 
 export type ToolState = "loading" | "done" | "error";
 
@@ -60,9 +62,40 @@ interface Props {
   theme: any;
   onOpen?: () => void;
   bare?: boolean;
+  /** Имя инструмента и аргументы: для правок рисуем карточку с диффом. */
+  name?: string;
+  args?: string;
+  t?: (key: any, params?: any) => string;
 }
 
-export function ToolCard({ tool, state, theme, onOpen, bare }: Props) {
+export function ToolCard({ tool, state, theme, onOpen, bare, name, args, t }: Props) {
+  // Правка/запись файла: вместо «выполняю edit_file» — дифф по месту правки.
+  if (name && args) {
+    const d = diffForTool(name, args);
+    if (d && (d.added > 0 || d.removed > 0)) {
+      return (
+        <DiffCard
+          name={name}
+          args={args}
+          state={state}
+          theme={theme}
+          onOpen={onOpen}
+          bare={bare}
+          labels={
+            t
+              ? {
+                  unchanged: (n: number) => t("diff_unchanged", { n }),
+                  showAll: t("diff_show_all"),
+                  collapse: t("diff_collapse"),
+                  fresh: t("diff_fresh"),
+                }
+              : undefined
+          }
+        />
+      );
+    }
+  }
+
   const meta = metaFor(tool);
   const label = essence(tool);
   const iconColor = state === "error" ? theme.danger : theme.dim;

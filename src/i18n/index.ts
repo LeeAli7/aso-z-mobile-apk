@@ -159,6 +159,11 @@ const ru = {
   err_unknown_title: "Ошибка",
   err_nodetail: "Без подробностей от провайдера.",
   // текущий шаг работы агента — вместо случайных слов у индикатора
+  // карточка правки файла
+  diff_unchanged: "ещё {n} стр. без изменений",
+  diff_show_all: "показать всё",
+  diff_collapse: "свернуть",
+  diff_fresh: "новый файл",
   step_default: "Думаю",
   step_command: "выполняю команду",
   step_write: "пишу файл",
@@ -340,6 +345,11 @@ const en = {
   err_unknown_title: "Error",
   err_nodetail: "No details from the provider.",
   // retry line above the input capsule
+  // file diff card
+  diff_unchanged: "{n} more unchanged lines",
+  diff_show_all: "show all",
+  diff_collapse: "collapse",
+  diff_fresh: "new file",
   step_default: "Thinking",
   step_command: "running a command",
   step_write: "writing a file",
