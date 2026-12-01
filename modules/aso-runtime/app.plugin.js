@@ -21,6 +21,11 @@ const FOREGROUND_PERMISSIONS = [
   // падает весь процесс приложения на КАЖДОЙ команде агента.
   "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
   "android.permission.POST_NOTIFICATIONS",
+  // CPU не должен засыпать, пока идёт ход: без wakelock Doze замораживает
+  // сеть даже у foreground-службы, и стрим «зависает» без ошибки.
+  "android.permission.WAKE_LOCK",
+  // Разрешение попросить исключение из оптимизации батареи (системный диалог).
+  "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
   // Доступ «Все файлы» (Android 11+): агент может читать/писать хранилище
   // за пределами песочницы приложения (папки рядом с Aso-z и т.п.).
   "android.permission.MANAGE_EXTERNAL_STORAGE",
@@ -80,14 +85,21 @@ module.exports = function asoRuntimePlugin(config) {
     const app = apps[0] || {};
     if (!Array.isArray(manifest.application)) manifest.application = apps;
     const services = app.service || [];
-    if (!services.some((s) => s.$ && s.$["android:name"] === "expo.modules.aso.AsoRuntimeService")) {
+    const existing = services.find((s) => s.$ && s.$["android:name"] === "expo.modules.aso.AsoRuntimeService");
+    if (!existing) {
       services.push({
         $: {
           "android:name": "expo.modules.aso.AsoRuntimeService",
           "android:exported": "false",
           "android:foregroundServiceType": "dataSync",
+          // Ход не должен обрываться, когда человек смахивает приложение из
+          // «недавних»: задача закрывается, служба остаётся.
+          "android:stopWithTask": "false",
         },
       });
+    } else if (!existing.$["android:stopWithTask"]) {
+      // Манифест уже сгенерирован старой версией плагина — дописываем.
+      existing.$["android:stopWithTask"] = "false";
     }
     app.service = services;
     return cfg;

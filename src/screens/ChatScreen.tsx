@@ -56,7 +56,7 @@ import { registerBg, unregisterBg } from "../core/background";
 import { claimDueJobs, setJobResult } from "../core/cron";
 import { runSelfReview } from "../core/selfImprove";
 import { DrawerLineArt } from "../components/DrawerLineArt";
-import { ensureServiceIdle, wake } from "../core/keepAlive";
+import { ensureServiceIdle, ensureBatteryExemption, serviceDiagnostics, wake } from "../core/keepAlive";
 import { BgIndicator } from "../components/BgTasksSheet";
 import { BgTasksPopover, type PopoverTask } from "../components/BgTasksPopover";
 import { renderMarkdown, inlineFormulaText } from "../components/Markdown";
@@ -305,6 +305,15 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   useEffect(() => {
     const id = setInterval(ensureServiceIdle, 20000);
     return () => clearInterval(id);
+  }, []);
+
+  // Почему Android убил прошлый запуск и не оптимизирует ли он батарею —
+  // в лог, на старте. Если процесс снова умрёт, причина будет видна без adb.
+  // Исключение из батарейной оптимизации просим один раз: без него система
+  // убивает процесс даже с foreground-службой.
+  useEffect(() => {
+    void ensureBatteryExemption();
+    void serviceDiagnostics().then((line) => trace("app", line));
   }, []);
 
   // Прямоугольники кнопок в координатах экрана: окна растут ИЗ них, поэтому
@@ -1816,6 +1825,23 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     dispatch({ type: "DELETE_MSG", sessionId: sid, msgId: m.id });
     setTimeout(() => sendText(m.content, { sessionId: sid }), 0);
   }, [active, dispatch, sendText]);
+
+  // Смерть процесса больше не «съедает» ход: метку interrupted ставит
+  // core/recover при загрузке сессий. Такой ход продолжаем сами — человек
+  // возвращается в приложение и видит ответ, а не красную кнопку.
+  const autoResumed = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!active || isStreaming(active.id)) return;
+    // Совсем старые оборванные ходы (дни назад) сами не поднимаем: там уже
+    // другой разговор, и повторный запуск выглядел бы случайным.
+    if (Date.now() - (active.updatedAt ?? 0) > 30 * 60_000) return;
+    const m = [...active.messages].reverse().find((x) => x.role === "user" && x.failed && x.interrupted);
+    if (!m || autoResumed.current.has(m.id)) return;
+    autoResumed.current.add(m.id);
+    dispatch({ type: "UPDATE_MSG", sessionId: active.id, msgId: m.id, patch: { interrupted: false } });
+    trace("ui", "ход оборван смертью процесса — продолжаю сам");
+    retrySend(m);
+  }, [active, dispatch, retrySend]);
 
   // Отмена хода, пока агент не ответил: вопрос убираем из чата, а его текст
   // возвращаем в капсулу — человек хотел поправить, а не потерять написанное.

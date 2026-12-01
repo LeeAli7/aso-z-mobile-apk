@@ -11,9 +11,36 @@
  *
  * На web/iOS вызовы ничего не делают.
  */
-import { keepAlive as nativeKeepAlive } from "../../modules/aso-runtime/src";
+import {
+  keepAlive as nativeKeepAlive,
+  serviceState,
+  isIgnoringBatteryOptimizations,
+  requestIgnoreBatteryOptimizations,
+  lastExitReasons,
+} from "../../modules/aso-runtime/src";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const busy = new Set<string>();
+
+/** Спрашивали ли уже про исключение из батарейной оптимизации (один раз на установку). */
+const ASKED_BATTERY = "aso.batteryExempt.asked.v1";
+
+const EXIT_REASON: Record<number, string> = {
+  1: "закрыт самим приложением",
+  2: "убит сигналом",
+  3: "не хватило памяти",
+  4: "краш",
+  5: "ANR (не отвечал)",
+  6: "сбой инициализации",
+  7: "смена разрешений",
+  8: "избыточный расход ресурсов",
+  9: "закрыт пользователем",
+  10: "остановлен пользователем",
+  11: "умерла зависимость",
+  12: "завершён",
+  13: "сбой загрузки",
+  14: "сбой инициализации",
+};
 
 function sync() {
   try {
@@ -52,4 +79,49 @@ export function ensureServiceIdle(): void {
 /** Сколько работ сейчас держат процесс (для диагностики). */
 export function wakeCount(): number {
   return busy.size;
+}
+
+/**
+ * Попросить систему не оптимизировать батарею — один раз на установку.
+ *
+ * Без этого исключения вендорские прошивки (и сам Android в Doze) убивают
+ * процесс даже с foreground-службой: служба не спасает от «спящего» режима.
+ * Системный диалог показываем ровно один раз; если человек отказал — больше
+ * не пристаём (разрешение можно включить вручную в настройках).
+ */
+export async function ensureBatteryExemption(): Promise<void> {
+  try {
+    if (await isIgnoringBatteryOptimizations()) return;
+    if (await AsyncStorage.getItem(ASKED_BATTERY)) return;
+    await AsyncStorage.setItem(ASKED_BATTERY, "1");
+    await requestIgnoreBatteryOptimizations();
+  } catch {
+    /* диагностика не критична */
+  }
+}
+
+/**
+ * Строка для лога: жива ли служба, есть ли батарейное исключение и почему
+ * завершился прошлый процесс. Вызывается на старте — если Android снова убил
+ * Aso, в логе будет причина, а не догадки.
+ */
+export async function serviceDiagnostics(): Promise<string> {
+  const bits: string[] = [];
+  const st = serviceState();
+  if (!st) {
+    bits.push("служба: метод недоступен (APK без диагностики)");
+  } else {
+    bits.push(`служба: ${st.running ? "работает" : "не работает"}${st.error ? ` (${st.error})` : ""}`);
+  }
+  bits.push(`батарея: ${(await isIgnoringBatteryOptimizations()) ? "без ограничений" : "оптимизируется"}`);
+  const reasons = await lastExitReasons();
+  if (reasons.length > 0) {
+    const r = reasons[0];
+    const when = new Date(r.when).toLocaleString();
+    const why = EXIT_REASON[r.reason] ?? `код ${r.reason}`;
+    bits.push(`прошлый выход: ${why}${r.description ? ` — ${r.description}` : ""} (${when})`);
+  } else {
+    bits.push("прошлый выход: система не сообщила");
+  }
+  return `[kill] ${bits.join(" · ")}`;
 }

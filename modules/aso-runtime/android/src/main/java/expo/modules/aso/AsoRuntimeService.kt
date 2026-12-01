@@ -9,18 +9,27 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 
 /**
  * AsoRuntimeService — foreground service «Агент активен».
  *
- * Держит рантайм-процессы живыми, пока приложение в фоне: system не убивает
- * процессы приложения в foreground-службе. Запускается при первой установке
- * bootstrap (или первой команде), останавливается при kill.
+ * Держит процесс живым, пока идёт ход агента: HTTP-поток, прочитанный ответ и
+ * цепочка инструментов продолжаются, даже если приложение свёрнуто. Служба
+ * нужна ровно на время работы: последняя снятая метка (keepAlive(false))
+ * гасит её, уведомление исчезает, приложение спит.
  *
- * Требует в манифесте: android.permission.FOREGROUND_SERVICE (добавляет
- * config plugin) и объявление сервиса с action START_FOREGROUND.
+ * Почему этого мало и что добавлено:
+ *  · START_STICKY — система перезапускает службу, если всё-таки убила процесс;
+ *  · PARTIAL_WAKE_LOCK — не даёт уснуть CPU, пока идёт работа (Doze иначе
+ *    замораживает сеть даже у foreground-службы);
+ *  · onTaskRemoved — смахивание из «недавних» не должно обрывать ход;
+ *  · stopWithTask=false в манифесте — служба переживает закрытие задачи.
+ *
+ * Требует в манифесте: FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC,
+ * WAKE_LOCK и объявление сервиса с foregroundServiceType="dataSync".
  */
 class AsoRuntimeService : Service() {
 
@@ -30,24 +39,73 @@ class AsoRuntimeService : Service() {
         createChannel()
         val notification = buildNotification()
         // startForeground НИКОГДА не должен ронять процесс: сервис нужен только
-        // чтобы shell-процессы не убивали в фоне. Если система отказывает
-        // (Android 14+: нет permission для типа FGS; фон: ForegroundServiceStart
-        // NotAllowedException) — команды продолжают работать без сервиса.
+        // чтобы работу не убили в фоне. Если система отказывает (Android 14+:
+        // нет permission для типа FGS; фон: ForegroundServiceStartNotAllowed) —
+        // команды продолжают работать без сервиса.
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIF_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else {
                 startForeground(NOTIF_ID, notification)
             }
+            running = true
+            lastStartError = null
+            acquireWakeLock()
         } catch (e: Exception) {
-            Log.w("AsoRuntimeService", "startForeground не удался — продолжаем без FGS: $e")
+            lastStartError = e.toString()
+            running = false
+            Log.w("AsoRuntimeService", "startForeground не удался: $e")
+            // Служба без foreground-статуса всё равно будет убита, а её
+            // перезапуск даст цикл — гасим себя и живём без неё.
+            stopSelf()
         }
         return START_STICKY
     }
 
+    /**
+     * Приложение смахнули из «недавних». Ход при этом ещё идёт — служба жива,
+     * а значит работа не должна оборваться: поднимаем её заново, не давая
+     * системе снять задачу вместе с процессом.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        try {
+            if (running) start(applicationContext)
+        } catch (e: Exception) {
+            Log.w("AsoRuntimeService", "onTaskRemoved: перезапуск не удался: $e")
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        running = false
+        releaseWakeLock()
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {}
         super.onDestroy()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aso:turn")
+            wl.setReferenceCounted(false)
+            // Без таймаута: ход может идти долго (инструменты, сборки). Снимается
+            // ровно в onDestroy, то есть когда последняя метка работы ушла.
+            wl.acquire()
+            wakeLock = wl
+        } catch (e: Exception) {
+            Log.w("AsoRuntimeService", "wakelock не взят: $e")
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {
+        }
+        wakeLock = null
     }
 
     private fun createChannel() {
@@ -70,12 +128,21 @@ class AsoRuntimeService : Service() {
             .setSmallIcon(R.drawable.aso_notif)
             .setContentIntent(pi)
             .setOngoing(true)
+            .setShowWhen(false)
             .build()
     }
 
     companion object {
         const val CHANNEL_ID = "aso_agent"
         const val NOTIF_ID = 42
+
+        /** Служба сейчас в foreground (для диагностики из JS). */
+        @Volatile var running: Boolean = false
+
+        /** Почему startForeground не удался в этой сборке (null — всё хорошо). */
+        @Volatile var lastStartError: String? = null
+
+        private var wakeLock: PowerManager.WakeLock? = null
 
         fun start(ctx: Context) {
             // Сбой запуска сервиса (фоновый старт, ограничения вендора) не должен
@@ -88,12 +155,17 @@ class AsoRuntimeService : Service() {
                     ctx.startService(i)
                 }
             } catch (e: Exception) {
-                Log.w("AsoRuntimeService", "start сервиса не удался — продолжаем без FGS: $e")
+                lastStartError = e.toString()
+                running = false
+                Log.w("AsoRuntimeService", "start сервиса не удался: $e")
             }
         }
 
         fun stop(ctx: Context) {
-            ctx.stopService(Intent(ctx, AsoRuntimeService::class.java))
+            try {
+                ctx.stopService(Intent(ctx, AsoRuntimeService::class.java))
+            } catch (_: Exception) {
+            }
         }
     }
 }

@@ -19,6 +19,8 @@ export interface StoredMsg {
   streaming?: boolean;
   pending?: boolean;
   failed?: boolean;
+  /** Ход оборван не сетью, а смертью процесса — такой можно продолжить сам. */
+  interrupted?: boolean;
 }
 
 /** Есть ли в переписке след оборванного хода. */
@@ -46,6 +48,8 @@ export function markInterrupted<T extends StoredMsg>(messages: T[]): boolean {
     if (m.role === "user") {
       if (!m.failed) m.failed = true;
       m.pending = false;
+      // Смерть процесса — не ошибка провайдера: такой ход продолжаем сами.
+      m.interrupted = true;
       recovered = true;
       break;
     }

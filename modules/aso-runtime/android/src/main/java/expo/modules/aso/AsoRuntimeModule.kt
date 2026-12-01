@@ -340,6 +340,90 @@ class AsoRuntimeModule : Module() {
             true
         }
 
+        // Состояние foreground-службы: работает ли и почему не поднялась.
+        // Нужно для диагностики «почему ход умер в фоне» без logcat.
+        Function("serviceState") {
+            mapOf(
+                "running" to AsoRuntimeService.running,
+                "error" to (AsoRuntimeService.lastStartError ?: ""),
+            )
+        }
+
+        // Освобождено ли приложение от оптимизации батареи. Если нет — система
+        // (и особенно вендорские прошивки) убивает процесс даже с FGS.
+        AsyncFunction("isIgnoringBatteryOptimizations") { promise: expo.modules.kotlin.Promise ->
+            try {
+                val ctx = context()
+                if (Build.VERSION.SDK_INT >= 23) {
+                    val pm = ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                    promise.resolve(pm.isIgnoringBatteryOptimizations(ctx.packageName))
+                } else {
+                    promise.resolve(true)
+                }
+            } catch (e: Exception) {
+                promise.resolve(false)
+            }
+        }
+
+        // Системный диалог «Разрешить работу в фоне». Показывается один раз
+        // (флаг в AsyncStorage на стороне JS) — после него Android не усыпляет
+        // процесс, а вендорские прошивки реже его убивают.
+        AsyncFunction("requestIgnoreBatteryOptimizations") { promise: expo.modules.kotlin.Promise ->
+            try {
+                val ctx = context()
+                if (Build.VERSION.SDK_INT < 23) {
+                    promise.resolve(true)
+                } else {
+                    val pm = ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                    if (pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
+                        promise.resolve(true)
+                    } else {
+                        val intent = Intent(
+                            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        )
+                        intent.data = android.net.Uri.parse("package:" + ctx.packageName)
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        ctx.startActivity(intent)
+                        promise.resolve(true)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(tag, "запрос исключения из батарейной оптимизации не удался: $e")
+                promise.resolve(false)
+            }
+        }
+
+        // Почему умер ПРОШЛЫЙ процесс: Android хранит историю выходов (API 30+).
+        // reason: 0 unknown, 1 exit self, 2 signaled, 3 low memory, 4 crash,
+        // 5 ANR, 6 initialization failure, 7 permission change, 8 excessive
+        // resource, 9 user requested, 10 user stopped, 11 dependency died…
+        // Нужен, чтобы не гадать: «убила система / не хватило памяти / краш».
+        AsyncFunction("lastExitReasons") { promise: expo.modules.kotlin.Promise ->
+            try {
+                val ctx = context()
+                if (Build.VERSION.SDK_INT < 30) {
+                    promise.resolve(emptyList<Map<String, Any>>())
+                } else {
+                    val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                    val list = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 5)
+                    promise.resolve(
+                        list.map { info ->
+                            mapOf(
+                                "when" to info.timestamp,
+                                "reason" to info.reason,
+                                "description" to (info.description ?: ""),
+                                "importance" to info.importance,
+                                "status" to info.status,
+                            )
+                        },
+                    )
+                }
+            } catch (e: Exception) {
+                Log.w(tag, "история выходов недоступна: $e")
+                promise.resolve(emptyList<Map<String, Any>>())
+            }
+        }
+
         // Системное уведомление «работа закончена» / «сбой».
         // Нужно, когда пользователь свернул приложение: иначе о результате он
         // узнаёт, только открыв Aso. Отдельный канал (IMPORTANCE_HIGH) — чтобы

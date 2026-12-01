@@ -22,6 +22,21 @@ export interface ExitEvent {
   code: number;
 }
 
+export interface ExitReason {
+  /** Момент выхода (мс). */
+  when: number;
+  /** 1 self, 2 signaled, 3 low memory, 4 crash, 5 ANR, 9 user request… */
+  reason: number;
+  description: string;
+  importance: number;
+  status: number;
+}
+
+export interface ServiceState {
+  running: boolean;
+  error: string;
+}
+
 export interface AsoRuntimeNative {
   isInstalled(): Promise<boolean>;
   install(): Promise<{ ok: boolean; prefix?: string; error?: string }>;
@@ -36,6 +51,14 @@ export interface AsoRuntimeNative {
   getRuntimeMode?(): string;
   /** Foreground-служба: держать процесс живым, пока идёт работа агента. */
   keepAlive?(on: boolean): boolean;
+  /** Состояние службы: работает ли и почему не поднялась. */
+  serviceState?(): ServiceState;
+  /** Освобождено ли приложение от оптимизации батареи. */
+  isIgnoringBatteryOptimizations?(): Promise<boolean>;
+  /** Системный диалог «разрешить работу в фоне». */
+  requestIgnoreBatteryOptimizations?(): Promise<boolean>;
+  /** Почему завершился прошлый процесс (Android 11+). */
+  lastExitReasons?(): Promise<ExitReason[]>;
   /** Системное уведомление (задача готова / сбой). */
   notify?(title: string, body: string, tag?: string): boolean;
   cancelNotify?(tag?: string): boolean;
@@ -186,5 +209,41 @@ export function canNotify(): boolean {
     return typeof native?.notify === "function";
   } catch {
     return false;
+  }
+}
+
+/** Состояние foreground-службы в этой сборке (null — старый APK без метода). */
+export function serviceState(): ServiceState | null {
+  try {
+    return native?.serviceState?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Освобождено ли приложение от оптимизации батареи (true на старых APK). */
+export async function isIgnoringBatteryOptimizations(): Promise<boolean> {
+  try {
+    return (await native?.isIgnoringBatteryOptimizations?.()) ?? true;
+  } catch {
+    return true;
+  }
+}
+
+/** Системный диалог «разрешить работу в фоне»; true — уже разрешено/показан. */
+export async function requestIgnoreBatteryOptimizations(): Promise<boolean> {
+  try {
+    return (await native?.requestIgnoreBatteryOptimizations?.()) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+/** История выходов процесса: почему Android убил прошлый запуск (Android 11+). */
+export async function lastExitReasons(): Promise<ExitReason[]> {
+  try {
+    return (await native?.lastExitReasons?.()) ?? [];
+  } catch {
+    return [];
   }
 }
