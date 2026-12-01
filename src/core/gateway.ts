@@ -759,6 +759,9 @@ async function streamAgentChatInner(
   let wroteFile = false;
   // Как просить файл, если модель вывалила его текстом (см. блок «Файл в чат»).
   let dumpNudge: "force" | "words" | null = null;
+  // Не больше двух принуждений за ход: каждое — лишний запрос, а упрямую
+  // модель всё равно не переспорить.
+  let forcedNudges = 0;
   // Пользователь просит именно действие (сделай/исправь/добавь), а не «покажи».
   const lastUserText = (() => {
     for (let i = initialMessages.length - 1; i >= 0; i--) {
@@ -766,8 +769,15 @@ async function streamAgentChatInner(
     }
     return "";
   })();
+  // «Сделай» — просьба о действии: тогда файл должен появиться, а не код в чате.
   const userWantsEdit =
-    /(сделай|создай|напиши|исправ|поправ|добав|перепиш|измени|поменя|обнови|внедри|реализуй|fix|create|write|add|update|implement|refactor|change)/i.test(
+    /(сделай|создай|напиши|исправ|поправ|добав|перепиш|допиши|переделай|замени|убери|почини|сгенерируй|сверстай|внедри|реализуй|настрой|fix|create|write|add|update|implement|refactor|change|build)/i.test(
+      lastUserText,
+    );
+  // «Покажи» — просьба посмотреть: код в чате это и есть ответ. Ничего не
+  // навязываем, даже если ответ — простыня.
+  const userWantsShow =
+    /(покаж|выведи|отобрази|приведи|напечатай|распечатай|\bcat\b|show|display|print|dump)/i.test(
       lastUserText,
     );
   let toolChoiceRejected = false;
@@ -831,18 +841,22 @@ async function streamAgentChatInner(
       // Простыню кода в чат НЕ отдаём: сначала решаем, не попросить ли модель
       // записать файл инструментом. Иначе человек успевал увидеть весь файл
       // в ответе — ровно то, на что он жаловался.
+      // Простыня = файл вместо работы. Но только если человек просил действие
+      // и не просил «покажи». Раньше хватало «за ход не было инструментов» —
+      // и на вопрос «что тут?» модель отправляли писать файл.
       const dump =
         r.calls.length === 0 &&
         looksLikeCodeDump(r.text) &&
         !wroteFile &&
         toolsEnabled &&
         tools.length > 0 &&
-        (toolsUsedInTurn === 0 || userWantsEdit);
+        userWantsEdit &&
+        !userWantsShow;
       // Каким способом просить файл: жёстко (tool_choice=required) или словами.
       // null — просить уже нечем, тогда текст идёт в чат как есть.
       dumpNudge = !dump
         ? null
-        : !forceTool && !toolChoiceRejected
+        : !forceTool && !toolChoiceRejected && forcedNudges < 2
           ? "force"
           : !codeNudged
             ? "words"
@@ -914,11 +928,15 @@ async function streamAgentChatInner(
       // суть: файл так и не создан, а ответ — простыня кода по просьбе что-то
       // сделать.
       if (dumpNudge) {
+        // Провайдер уже отказал в tool_choice=required — второй раз не просим,
+        // иначе каждый запрос получает тот же 400 и ход крутится вхолостую.
+        if (toolChoiceRejected) forceTool = false;
         // 1) Жёстко требуем инструмент (стандартный tool_choice) — модель не
         //    может ответить текстом, только вызовом.
         if (dumpNudge === "force") {
           console.warn("[agent] модель выдала файл текстом — требую вызов инструмента (tool_choice=required)");
           forceTool = true;
+          forcedNudges++;
           messages.push({ role: "assistant", content: r.text || "" });
           messages.push({
             role: "user",
