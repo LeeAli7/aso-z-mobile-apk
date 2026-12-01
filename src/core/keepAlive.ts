@@ -41,6 +41,14 @@ export function wakeKey(prefix = "run"): string {
   return `${prefix}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/**
+ * Страховка: если работы нет, а служба всё ещё висит (обещание умерло, ключ
+ * потерялся при перезагрузке JS) — гасим её ещё раз. Вызов идемпотентный.
+ */
+export function ensureServiceIdle(): void {
+  if (busy.size === 0) sync();
+}
+
 /** Сколько работ сейчас держат процесс (для диагностики). */
 export function wakeCount(): number {
   return busy.size;

@@ -56,7 +56,7 @@ import { registerBg, unregisterBg } from "../core/background";
 import { claimDueJobs, setJobResult } from "../core/cron";
 import { runSelfReview } from "../core/selfImprove";
 import { DrawerLineArt } from "../components/DrawerLineArt";
-import { wake } from "../core/keepAlive";
+import { ensureServiceIdle, wake } from "../core/keepAlive";
 import { BgIndicator } from "../components/BgTasksSheet";
 import { BgTasksPopover, type PopoverTask } from "../components/BgTasksPopover";
 import { renderMarkdown, inlineFormulaText } from "../components/Markdown";
@@ -277,8 +277,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       trace("app", `состояние приложения: ${st}`);
       if (st === "active") {
         setKbH(0);
-        // Вернулись в приложение — уведомление «готово/сбой» больше не нужно.
-        clearTurnNotifications();
+        // Уведомление «готово/сбой» НЕ снимаем при открытии: человек шёл в
+        // шторку именно чтобы прочитать результат, а оно исчезало у него из-под
+        // пальца. Убирает его сам пользователь (свайп) или тап по нему.
       }
     });
     // Разрешение на уведомления спрашиваем один раз и в открытом приложении:
@@ -298,6 +299,13 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   useEffect(() => {
     wake("bg", bgCount > 0);
   }, [bgCount]);
+
+  // Сторож службы: «Работаю над задачей» не должна висеть в шторке, когда
+  // работы нет (обещание могло умереть, ключ потеряться при перезагрузке JS).
+  useEffect(() => {
+    const id = setInterval(ensureServiceIdle, 20000);
+    return () => clearInterval(id);
+  }, []);
 
   // Прямоугольники кнопок в координатах экрана: окна растут ИЗ них, поэтому
   // кнопка не остаётся висеть «под окном» — она же и превращается в окно.
@@ -1205,7 +1213,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         trace("ui", `продолжение хода: сессия ${String(sid).slice(0, 8)}, модель ${model?.modelName ?? "—"}`);
       } else {
         trace("ui", `отправка: ${content.length} симв, вложений ${attachments.length}, сессия ${String(sid).slice(0, 8)}, модель ${model?.modelName ?? "—"}`);
-        dispatch({ type: "ADD_MSG", sessionId: sid, msg: { id: userMsgId, role: "user", content, ...(attachments.length ? { attachments: [...attachments] } : {}) } });
+        dispatch({ type: "ADD_MSG", sessionId: sid, msg: { id: userMsgId, role: "user", content, pending: true, ...(attachments.length ? { attachments: [...attachments] } : {}) } });
         setAttachments([]);
         setText("");
       }
@@ -1499,6 +1507,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       // Финал: FILE-запись (проекты, plain-путь), [CMD:] фолбэк, закрытие стриминга.
       const finalize = async (clean: string) => {
         markStreaming(sid, false);
+        // Ход дошёл до конца — сообщение больше не «в полёте».
+        dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: opts?.resumeMsgId ?? userMsgId, patch: { pending: false } });
         if (getRun(sid).stop && !clean) {
           // Отмена пользователем: раньше думалка и пузырь оставались в состоянии
           // стриминга навсегда — «Думаю» крутилось и кнопки не возвращались.
@@ -1609,7 +1619,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         // Провал виден в чате: сообщение остаётся, рядом появляется «Повторить».
         // При продолжении помечаем ТО ЖЕ сообщение, что и в прошлый раз, —
         // вторая красная кнопка в цепочке не появляется.
-        dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: opts?.resumeMsgId ?? userMsgId, patch: { failed: true } });
+        dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: opts?.resumeMsgId ?? userMsgId, patch: { failed: true, pending: false } });
         // Даже при сбое сохраняем то, что агент успел сделать: иначе следующий
         // ход начинается «с чистого листа» и модель отвечает «привет».
         if (Array.isArray(partial) && partial.length > 0) {
@@ -1713,7 +1723,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         if (!stall) console.warn("[chat] ход упал мимо onError:", e?.message ?? e);
         traceErr("ход агента", e, { стоп: getRun(sid).stop, сторож: stall ?? null });
         if (!getRun(sid).stop) void notifyTurnFailed({ sessionName: active?.name, reason: stall || String(e?.message ?? e), lang: state.lang });
-        dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: opts?.resumeMsgId ?? userMsgId, patch: { failed: true } });
+        dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: opts?.resumeMsgId ?? userMsgId, patch: { failed: true, pending: false } });
         if (!getRun(sid).stop) showError(stall || String(e?.message ?? e));
       } finally {
         if (wd) clearInterval(wd);
@@ -1799,7 +1809,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     const hist = active.agentHistory ?? [];
     if (hist.length > 0) {
       trace("ui", `повтор = продолжение: история ${hist.length} сообщ., без перезапуска`);
-      dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: m.id, patch: { failed: false } });
+      dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: m.id, patch: { failed: false, pending: true } });
       void sendText("", { sessionId: sid, resume: true, resumeMsgId: m.id });
       return;
     }
@@ -3119,8 +3129,15 @@ function Bubble({ msg, theme, t, onCopy, onShare, onEdit, onLongPress, showActio
   // контейнер, и короткое облачко получало пустое место слева. После отправки
   // следующего сообщения иконки уезжали — облачко «схлопывалось» в ширине.
   const containerStyle = {
-    alignSelf: align,
+    // Ассистенту нужна полная ширина: списки в markdown держат текст через
+    // flex: 1, а во «сжатом по содержимому» контейнере это давало колонку
+    // шириной в пару слов (ответ «в столбик»). Юзеру — по содержимому.
+    alignSelf: user ? align : ("stretch" as const),
     alignItems: user ? ("flex-end" as const) : ("stretch" as const),
+    // Ширина числом, а не «по содержимому»: иначе Yoga на Android считает
+    // ширину ответа по нолю (у списков внутри flexBasis 0) и текст идёт
+    // колонкой в пару слов.
+    width: user ? undefined : winW - 32,
     maxWidth: user ? Math.round(winW * 0.86) : winW,
     marginBottom: 10,
   };

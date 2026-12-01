@@ -18,6 +18,7 @@ import { Theme, ThemeName, themes } from "../theme/tokens";
 import { Lang } from "../i18n";
 import { ModelInfo, loadModels, ChatMessage } from "../core/gateway";
 import { listCustomProviders, providersToModels } from "../core/providers";
+import { markInterrupted } from "../core/recover";
 import { loadApiBase } from "../core/env";
 
 /* ── Types ─────────────────────────────────────────────── */
@@ -30,6 +31,9 @@ export interface Msg {
   error?: string;
   /** Отправка не удалась: рядом с сообщением — красная кнопка «Повторить». */
   failed?: boolean;
+  /** Сообщение отправлено, ответ ещё не пришёл. Переживает перезапуск: если
+   *  приложение убили в фоне, на старте такой ход помечается failed. */
+  pending?: boolean;
   /** Поток раздумий (reasoning_content) — как отдельный блок в стиле Kimi. */
   thinking?: string;
   /** Карточка инструмента (терминал/файл/поиск) — как в Kimi. */
@@ -321,24 +325,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               // streaming (блокировал ввод). Приводим к валидному виду.
               for (const s of sessions) {
                 if (!Array.isArray(s.messages)) s.messages = [];
-                const wasStreaming = s.messages.some((m: any) => m?.streaming);
                 s.messages = s.messages.map((m, i) => ({
                   ...m,
                   id: m.id || `${s.id}-${i}`,
-                  ...(m.streaming ? { streaming: false } : null),
                 }));
-                // Ход оборвался перезапуском приложения (ОС убила процесс в фоне).
-                // Раньше флаг просто снимался: в чате оставался обрубок ответа
-                // без ошибки и без кнопки повтора — «задача не идёт, тишина».
-                if (wasStreaming) {
-                  for (let i = s.messages.length - 1; i >= 0; i--) {
-                    const m: any = s.messages[i];
-                    if (m.role === "user") {
-                      if (!m.failed) m.failed = true;
-                      break;
-                    }
-                  }
-                }
+                // Ход оборвался перезапуском приложения (ОС убила процесс в фоне,
+                // Metro перезагрузил JS): снимаем «в полёте» и помечаем ход
+                // failed, чтобы в чате появилась кнопка «Повторить». Иначе
+                // остаётся обрубок ответа или сообщение без ответа — без
+                // ошибки и без кнопки, «задача не идёт, тишина».
+                markInterrupted(s.messages);
               }
               dispatch({ type: "SET_SESSIONS", sessions });
               const savedActive = activeRaw && sessions.some((s) => s.id === activeRaw)
