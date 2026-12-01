@@ -2270,7 +2270,13 @@ export function ChatScreen({ navigation }: { navigation: any }) {
                 accessibilityLabel="Агент думает"
               >
                 <View style={{ marginRight: 9 }}>
-                  <ApertureSpin size={22} color={theme.text} cycle={1080} min={0.14} />
+                  <ApertureSpin
+                    size={22}
+                    color={theme.text}
+                    cycle={1080}
+                    min={0.14}
+                    pulse={step && step.sid === (active?.id ?? "") ? step.label : "idle"}
+                  />
                 </View>
                 <WaitLabel
                   active={waitingFirst}

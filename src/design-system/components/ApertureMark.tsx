@@ -63,11 +63,18 @@ export function ApertureSpin({
   color = "#8A8A91",
   cycle = 1080,
   min = 0.22,
+  pulse,
 }: {
   size: number;
   color?: string;
   cycle?: number;
   min?: number;
+  /**
+   * Триггер короткого толчка створок (например, сменился шаг работы).
+   * Меняется значение — делается один вдох. Так смена статуса читается
+   * и по тексту, и по диафрагме рядом с ним.
+   */
+  pulse?: string | number;
 }) {
   const a = useSharedValue(min);
   const b = useSharedValue(min);
@@ -76,6 +83,14 @@ export function ApertureSpin({
   const e = useSharedValue(min);
   const f = useSharedValue(min);
   const vals = [a, b, c, d1, e, f];
+  const kick = useSharedValue(0);
+
+  useEffect(() => {
+    if (pulse === undefined) return;
+    kick.value = 1;
+    kick.value = withTiming(0, { duration: 320, easing: Easing.out(Easing.cubic) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pulse]);
 
   useEffect(() => {
     vals.forEach((v, i) => {
@@ -94,12 +109,17 @@ export function ApertureSpin({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cycle, min]);
 
+  // Толчок: створки один раз раскрываются чуть шире обычного.
+  const wrap = useAnimatedStyle(() => ({
+    transform: [{ scale: 1 + kick.value * 0.1 }],
+  }));
+
   return (
-    <View style={{ width: size, height: size }}>
+    <Animated.View style={[{ width: size, height: size }, wrap]}>
       {BLADES.map((d, i) => (
         <OneBlade key={i} d={d} size={size} color={color} v={vals[i]} />
       ))}
-    </View>
+    </Animated.View>
   );
 }
 

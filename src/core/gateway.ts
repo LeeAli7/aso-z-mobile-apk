@@ -754,6 +754,22 @@ async function streamAgentChatInner(
   let repeatCount = 0;
   // «модель вывалила файл текстом» → следующий запрос требует вызов инструмента
   let forceTool = false;
+  // Файл/правка реально созданы инструментом? Если да, код в ответе — это
+  // объяснение, а не «модель вывалила файл в чат».
+  let wroteFile = false;
+  // Как просить файл, если модель вывалила его текстом (см. блок «Файл в чат»).
+  let dumpNudge: "force" | "words" | null = null;
+  // Пользователь просит именно действие (сделай/исправь/добавь), а не «покажи».
+  const lastUserText = (() => {
+    for (let i = initialMessages.length - 1; i >= 0; i--) {
+      if ((initialMessages[i] as any)?.role === "user") return String((initialMessages[i] as any).content ?? "");
+    }
+    return "";
+  })();
+  const userWantsEdit =
+    /(сделай|создай|напиши|исправ|поправ|добав|перепиш|измени|поменя|обнови|внедри|реализуй|fix|create|write|add|update|implement|refactor|change)/i.test(
+      lastUserText,
+    );
   let toolChoiceRejected = false;
   let compressionOn = true;
   let compressionRatio = 1;
@@ -812,7 +828,26 @@ async function streamAgentChatInner(
 
     if (r.text) {
       lastText = r.text;
-      callbacks.onToken(r.text);
+      // Простыню кода в чат НЕ отдаём: сначала решаем, не попросить ли модель
+      // записать файл инструментом. Иначе человек успевал увидеть весь файл
+      // в ответе — ровно то, на что он жаловался.
+      const dump =
+        r.calls.length === 0 &&
+        looksLikeCodeDump(r.text) &&
+        !wroteFile &&
+        toolsEnabled &&
+        tools.length > 0 &&
+        (toolsUsedInTurn === 0 || userWantsEdit);
+      // Каким способом просить файл: жёстко (tool_choice=required) или словами.
+      // null — просить уже нечем, тогда текст идёт в чат как есть.
+      dumpNudge = !dump
+        ? null
+        : !forceTool && !toolChoiceRejected
+          ? "force"
+          : !codeNudged
+            ? "words"
+            : null;
+      if (!dumpNudge) callbacks.onToken(r.text);
     }
     if (r.reasoning) callbacks.onThinking?.(r.reasoning);
     // Учёт токенов (Hermes: usage) — fire-and-forget, UI читает usage.ts.
@@ -874,11 +909,14 @@ async function streamAgentChatInner(
       // ── «Файл в чат» ──
       // Инструменты есть, но модель ни разу их не позвала и вывалила код
       // текстом. Один раз просим сделать файл по-человечески.
-      if (toolsEnabled && tools.length > 0 && toolsUsedInTurn === 0 && looksLikeCodeDump(r.text || "")) {
-        if (toolChoiceRejected) forceTool = false; // провайдер уже отказал — не долбим
+      // Раньше условие было «инструментов не было вообще» — и после read_file
+      // модель спокойно вываливала исправленный файл в чат. Теперь смотрим на
+      // суть: файл так и не создан, а ответ — простыня кода по просьбе что-то
+      // сделать.
+      if (dumpNudge) {
         // 1) Жёстко требуем инструмент (стандартный tool_choice) — модель не
         //    может ответить текстом, только вызовом.
-        if (!forceTool && !toolChoiceRejected) {
+        if (dumpNudge === "force") {
           console.warn("[agent] модель выдала файл текстом — требую вызов инструмента (tool_choice=required)");
           forceTool = true;
           messages.push({ role: "assistant", content: r.text || "" });
@@ -996,8 +1034,13 @@ async function streamAgentChatInner(
         return out;
       },
     });
+    // Инструмент вызван — принуждение снимаем: дальше модель свободна.
+    forceTool = false;
     for (const it of stepResults) {
       toolsUsedInTurn++;
+      if (it.ok && /^(write_file|edit_file|apply_patch|multi_edit|notebook_edit)$/i.test(String(it.call.name))) {
+        wroteFile = true;
+      }
       const content = it.broken
         ? `${it.result}\n\n[Исправь вызов: имя инструмента строго из списка (${toolNames().join(", ")}), ` +
           `аргументы — валидный JSON-объект. Если инструмент не подходит — ответь словами, без вызова.]`

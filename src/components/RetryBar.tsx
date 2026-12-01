@@ -10,9 +10,17 @@
  *
  * Радиус — как у капсулы (26). Внутри: сегменты попыток, «Повтор N из M ·
  * причина», таймер с десятыми и тающая полоска по низу видимой части.
+ *
+ * Анимации:
+ *  - появление — пружина из-за капсулы (60 fps, нативный драйвер), поэтому
+ *    окно «выщёлкивается», а не выезжает линейно;
+ *  - уход — короткое сжатие вниз, 160 мс;
+ *  - полоска тает по времени ожидания сама (Animated, без перерисовок JS);
+ *  - новая попытка — сегмент коротко толкается, чтобы смена номера была
+ *    заметна боковым зрением, без чтения цифр.
  */
 import React, { useEffect, useRef, useState } from "react";
-import { Animated, Easing, StyleSheet, Text, View } from "react-native";
+import { Animated, Easing, Text, View } from "react-native";
 import type { RetryInfo } from "../core/gateway";
 
 /** Сколько окно видно над капсулой. */
@@ -48,19 +56,25 @@ export function RetryBar({
 }) {
   const [shown, setShown] = useState<RetryInfo | null>(info);
   const anim = useRef(new Animated.Value(info ? 1 : 0)).current;
+  const prog = useRef(new Animated.Value(1)).current;
+  const seg = useRef(new Animated.Value(1)).current;
   const [now, setNow] = useState(Date.now());
 
-  // Появление/уход: выезжает из-за капсулы вверх, уезжает обратно.
+  // Появление/уход. Пружина даёт правильное «выщёлкивание» из-под капсулы;
+  // линейный тайминг на этом размере читался как рывок.
   useEffect(() => {
     if (info) {
       setShown(info);
-      Animated.timing(anim, {
+      anim.stopAnimation();
+      Animated.spring(anim, {
         toValue: 1,
-        duration: 200,
-        easing: Easing.out(Easing.cubic),
+        damping: 17,
+        stiffness: 260,
+        mass: 0.65,
         useNativeDriver: true,
       }).start();
     } else if (shown) {
+      anim.stopAnimation();
       Animated.timing(anim, {
         toValue: 0,
         duration: 160,
@@ -73,7 +87,29 @@ export function RetryBar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [info]);
 
-  // Тикаем 10 раз в секунду: цифры не прыгают, полоска тает ровно.
+  // Новая попытка: сегмент толкается один раз.
+  useEffect(() => {
+    if (!info) return;
+    seg.setValue(1.22);
+    Animated.spring(seg, { toValue: 1, damping: 14, stiffness: 320, mass: 0.5, useNativeDriver: true }).start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [info?.attempt]);
+
+  // Полоска: запускается один раз на ожидание и тает сама во времени.
+  useEffect(() => {
+    if (!info) return;
+    const left = Math.max(0, info.until - Date.now());
+    prog.stopAnimation();
+    prog.setValue(1);
+    Animated.timing(prog, {
+      toValue: 0,
+      duration: Math.max(120, left),
+      easing: Easing.linear,
+      useNativeDriver: false, // ширина — не трансформ, нативный драйвер не умеет
+    }).start();
+  }, [info?.until, info?.waitMs]);
+
+  // Тикаем 10 раз в секунду: цифры не дёргаются, полоска идёт отдельно.
   useEffect(() => {
     if (!shown) return;
     const id = setInterval(() => setNow(Date.now()), 100);
@@ -83,12 +119,14 @@ export function RetryBar({
   if (!shown) return null;
 
   const left = Math.max(0, shown.until - now);
-  const total = Math.max(1, shown.waitMs);
-  const progress = Math.max(0, Math.min(1, left / total));
   const overlap = Math.max(CAP_RADIUS, capH - CAP_RADIUS);
   const height = VISIBLE + (capH - CAP_RADIUS);
 
-  const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [VISIBLE + 6, 0] });
+  // Выезд из-за капсулы: снизу вверх, с крошечным перелётом от пружины.
+  const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [VISIBLE + 10, 0] });
+  const scaleY = anim.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] });
+  const width = prog.interpolate({ inputRange: [0, 1], outputRange: ["0%", "100%"] });
+  const total = Math.min(4, Math.max(1, shown.max));
 
   return (
     <Animated.View
@@ -104,7 +142,7 @@ export function RetryBar({
         backgroundColor: danger,
         zIndex: 0,
         opacity: anim,
-        transform: [{ translateY }],
+        transform: [{ translateY }, { scaleY }],
         paddingBottom: overlap,
         flexDirection: "row",
         alignItems: "center",
@@ -113,18 +151,22 @@ export function RetryBar({
       }}
     >
       <View style={{ flexDirection: "row", gap: 4 }}>
-        {Array.from({ length: Math.min(4, Math.max(1, shown.max)) }).map((_, i) => (
-          <View
-            key={i}
-            style={{
-              width: 15,
-              height: 4,
-              borderRadius: 2,
-              backgroundColor: "#FFFFFF",
-              opacity: i < shown.attempt - 1 ? 1 : i === shown.attempt - 1 ? 0.55 : 0.3,
-            }}
-          />
-        ))}
+        {Array.from({ length: total }).map((_, i) => {
+          const current = i === shown.attempt - 1;
+          return (
+            <Animated.View
+              key={i}
+              style={{
+                width: 15,
+                height: 4,
+                borderRadius: 2,
+                backgroundColor: "#FFFFFF",
+                opacity: i < shown.attempt - 1 ? 1 : current ? 0.55 : 0.3,
+                transform: current ? [{ scaleX: seg }, { scaleY: seg }] : undefined,
+              }}
+            />
+          );
+        })}
       </View>
       <Text
         numberOfLines={1}
@@ -154,12 +196,12 @@ export function RetryBar({
           backgroundColor: "rgba(255,255,255,0.30)",
         }}
       >
-        <View
+        <Animated.View
           style={{
             height: 2,
             borderRadius: 1,
             backgroundColor: "#FFFFFF",
-            width: `${progress * 100}%`,
+            width,
           }}
         />
       </View>

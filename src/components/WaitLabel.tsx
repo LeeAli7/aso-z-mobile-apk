@@ -1,39 +1,83 @@
 /**
- * Надпись рядом с индикатором ожидания.
+ * Надпись рядом с индикатором ожидания — настоящее состояние шага.
  *
- * Раньше здесь крутились случайные фразы («Сверяю цифры», «Собираю пазл»):
- * они ничего не говорили о работе и просто шумели. Теперь это НАСТОЯЩЕЕ
- * состояние шага — его присылает сама модель первой строкой ответа
- * (‹шаг› …), а если модель промолчала — подпись берётся из вызванного
- * инструмента. Случайных слов больше нет.
+ * Случайных фраз здесь больше нет: текст присылает сама модель первой строкой
+ * ответа (‹шаг› …), а если промолчала — подпись берётся из вызванного
+ * инструмента. Меняется только по факту смены шага.
  *
- * Волна по символам осталась: текст переливается, как лепестки диафрагмы,
- * но меняется только по факту смены шага.
+ * Анимации:
+ *  - волна по символам — текст переливается, как лепестки диафрагмы;
+ *  - смена шага — старый текст уходит вверх и гаснет, новый поднимается снизу
+ *    (260 мс). Резкая подмена слова рядом с вращающейся диафрагмой читалась
+ *    как рывок всего блока.
  */
-import React, { useEffect } from "react";
-import { StyleProp, TextStyle } from "react-native";
+import React, { useEffect, useRef } from "react";
+import { StyleProp, TextStyle, View } from "react-native";
 import Reanimated, {
+  Easing,
+  interpolate,
   interpolateColor,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
   withTiming,
-  Easing,
 } from "react-native-reanimated";
 
 const BASE = "#EDEDEF";
 const WAVE = "#FFFFFF";
+const LINE = 18;
 
-function WaveChar({ ch, idx, total, glow, fade }: { ch: string; idx: number; total: number; glow: any; fade: any }) {
+function WaveChar({ ch, idx, total, glow }: { ch: string; idx: number; total: number; glow: any }) {
   const st = useAnimatedStyle(() => {
     const phase = (glow.value + idx / Math.max(1, total)) % 1;
     const intensity = 0.5 + 0.5 * Math.sin(phase * Math.PI * 2);
-    return {
-      opacity: fade.value,
-      color: interpolateColor(intensity, [0, 1], [BASE, WAVE]),
-    };
+    return { color: interpolateColor(intensity, [0, 1], [BASE, WAVE]) };
   });
   return <Reanimated.Text style={st}>{ch}</Reanimated.Text>;
+}
+
+function Line({
+  text,
+  style,
+  glow,
+  swap,
+  incoming,
+  absolute,
+}: {
+  text: string;
+  style?: StyleProp<TextStyle>;
+  glow: any;
+  swap: any;
+  incoming: boolean;
+  /** Уходящий текст лежит поверх нового, новый задаёт ширину блока. */
+  absolute?: boolean;
+}) {
+  const chars = text.split("");
+  const st = useAnimatedStyle(() => ({
+    opacity: incoming ? swap.value : 1 - swap.value,
+    transform: [{ translateY: interpolate(swap.value, [0, 1], incoming ? [7, 0] : [0, -7]) }],
+  }));
+  return (
+    <Reanimated.Text
+      numberOfLines={1}
+      style={[
+        {
+          fontSize: 13,
+          letterSpacing: 0.1,
+          color: BASE,
+          height: LINE,
+          lineHeight: LINE,
+          ...(absolute ? { position: "absolute" as const, left: 0, top: 0 } : null),
+        },
+        style,
+        st,
+      ]}
+    >
+      {chars.map((ch, idx) => (
+        <WaveChar key={idx} ch={ch} idx={idx} total={chars.length} glow={glow} />
+      ))}
+    </Reanimated.Text>
+  );
 }
 
 export function WaitLabel({
@@ -47,8 +91,11 @@ export function WaitLabel({
   text?: string;
 }) {
   const glow = useSharedValue(0);
-  const fade = useSharedValue(1);
+  const swap = useSharedValue(1);
   const shown = (text && text.trim()) || "Думаю";
+  const prevRef = useRef<string>(shown);
+  const prev = prevRef.current;
+  const changed = prev !== shown;
 
   useEffect(() => {
     if (!active) {
@@ -65,24 +112,25 @@ export function WaitLabel({
     };
   }, [active, glow]);
 
-  // Смена шага: мягкая просадка и возврат — без мигания «пустоты».
+  // Смена шага: старый уходит вверх, новый поднимается снизу.
   useEffect(() => {
     if (!active) return;
-    fade.value = 0.45;
-    fade.value = withTiming(1, { duration: 220, easing: Easing.out(Easing.quad) });
-  }, [shown, active, fade]);
-
-  const chars = shown.split("");
+    if (!changed) {
+      swap.value = 1;
+      return;
+    }
+    swap.value = 0;
+    swap.value = withTiming(1, { duration: 260, easing: Easing.out(Easing.cubic) });
+    prevRef.current = shown;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, active]);
 
   return (
-    <Reanimated.Text
-      numberOfLines={1}
-      accessibilityLabel="Агент работает"
-      style={[{ fontSize: 13, letterSpacing: 0.1, color: BASE }, style]}
-    >
-      {chars.map((ch, idx) => (
-        <WaveChar key={idx} ch={ch} idx={idx} total={chars.length} glow={glow} fade={fade} />
-      ))}
-    </Reanimated.Text>
+    <View style={{ height: LINE, justifyContent: "center", minWidth: 1 }}>
+      {changed ? (
+        <Line text={prev} glow={glow} swap={swap} incoming={false} absolute style={style} />
+      ) : null}
+      <Line text={shown} glow={glow} swap={swap} incoming={true} style={style} />
+    </View>
   );
 }
