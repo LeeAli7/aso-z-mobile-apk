@@ -153,19 +153,20 @@ export function RetryBar({
       <View style={{ flexDirection: "row", gap: 4 }}>
         {Array.from({ length: total }).map((_, i) => {
           const current = i === shown.attempt - 1;
-          return (
-            <Animated.View
-              key={i}
-              style={{
-                width: 15,
-                height: 4,
-                borderRadius: 2,
-                backgroundColor: "#FFFFFF",
-                opacity: i < shown.attempt - 1 ? 1 : current ? 0.55 : 0.3,
-                transform: current ? [{ scaleX: seg }, { scaleY: seg }] : undefined,
-              }}
-            />
-          );
+          // Сегмент текущей попытки дышит. У остальных ключа transform НЕТ
+          // вообще: `transform: undefined` RN превращает в null, и при
+          // обновлении стиля processTransform(null) падал с
+          // «Cannot read property 'forEach' of null».
+          const base = { width: 15, height: 4, borderRadius: 2, backgroundColor: "#FFFFFF" };
+          if (current) {
+            return (
+              <Animated.View
+                key={i}
+                style={{ ...base, opacity: 0.55, transform: [{ scaleX: seg }, { scaleY: seg }] }}
+              />
+            );
+          }
+          return <View key={i} style={{ ...base, opacity: i < shown.attempt - 1 ? 1 : 0.3 }} />;
         })}
       </View>
       <Text
