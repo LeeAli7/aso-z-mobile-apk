@@ -19,6 +19,7 @@ import {
   lastExitReasons,
 } from "../../modules/aso-runtime/src";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { trace } from "./trace";
 
 const busy = new Set<string>();
 
@@ -72,7 +73,12 @@ export function wake(key: string, on: boolean): void {
   const had = busy.has(key);
   if (on && !had) {
     busy.add(key);
-    if (busy.size === 1) sync();
+    if (busy.size === 1) {
+      sync();
+      // Метка поставлена — служба должна подняться. Пишем сразу: если в фоне
+      // журнал оборвётся, эта строка покажет, дошло ли дело до native.
+      trace("app", `служба: старт · ${serviceLine()}`);
+    }
   } else if (!on && had) {
     busy.delete(key);
     if (busy.size === 0) sync();
