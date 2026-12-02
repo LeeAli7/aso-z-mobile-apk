@@ -838,7 +838,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     let alive = true;
     void hasPrefs(name).then((exists) => {
       if (!alive || exists) return;
-      const target = Math.min(cap, 131072);
+      const target = Math.floor(cap);
       setPrefs({ ...DEFAULT_PREFS, ctx: target });
       void savePrefs(name, { ...DEFAULT_PREFS, ctx: target });
     });

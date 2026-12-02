@@ -129,24 +129,24 @@ body{margin:0;background:#0a0a0b;font-family:MiSans,system-ui;color:#fff;display
     <div class="sep"></div>
     <div class="foot">
       <div class="prow"><span class="lab">Рассуждение</span><span class="val">выкл</span><span class="car">›</span></div>
-      <div class="prow on"><span class="lab">Контекст</span><span class="val">32K</span><span class="car">⌄</span></div>
+      <div class="prow on"><span class="lab">Контекст</span><span class="val">1M</span><span class="car">⌄</span></div>
       <div class="sep" style="margin:4px 6px 0"></div>
       <div class="ghost">＋ Свой провайдер и модель</div>
     </div>
   </div>
   <div class="card" style="left:24px;right:24px;top:470px">
     <div class="cap">Контекст</div>
-    <div class="big">32K</div>
+    <div class="big">1M</div>
     <div class="track">
       <div class="rail"></div>
-      <div class="fill" style="width:42%"></div>
-      <div class="knob" style="left:40%"></div>
+      <div class="fill" style="width:100%"></div>
+      <div class="knob" style="left:calc(100% - 18px)"></div>
     </div>
-    <div class="ticks"><i class="tick on"></i><i class="tick on"></i><i class="tick on"></i><i class="tick on"></i><i class="tick on"></i><i class="tick"></i></div>
-    <div class="ends"><span>8K</span><span>131K</span></div>
-    <div class="note">Максимум модели — 131K (из /models). При заполнении сжимаю в сводку</div>
-    <div class="meter"><div class="used"></div><div class="thr"></div></div>
-    <div class="mlabel"><span>занято <b>12,4K</b> из 32K</span><span>сводка при 28,8K</span></div>
+    <div class="ticks"><i class="tick on"></i><i class="tick on"></i><i class="tick on"></i><i class="tick on"></i><i class="tick on"></i><i class="tick on"></i><i class="tick on"></i><i class="tick on"></i></div>
+    <div class="ends"><span>8K</span><span>1M</span></div>
+    <div class="note">Максимум модели — 1M (из /models). Сжимаю при 90% окна</div>
+    <div class="meter"><div class="used" style="width:12%"></div><div class="thr" style="left:90%"></div></div>
+    <div class="mlabel"><span>занято <b>120K</b> из 1M</span><span>сводка при 900K</span></div>
   </div>
 </div>
 

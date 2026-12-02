@@ -63,7 +63,7 @@ export function historyCapTokens(o: {
   maxOut: number;
 }): number {
   // Для провайдера с TPM потолок запроса — именно TPM, а не окно модели.
-  const cap = Math.min(o.window || 200_000, o.tpm || Number.MAX_SAFE_INTEGER);
+  const cap = Math.min(o.window || 1_048_576, o.tpm || Number.MAX_SAFE_INTEGER);
   return Math.max(600, cap - o.toolsTokens - o.maxOut - 300);
 }
 

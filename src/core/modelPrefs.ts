@@ -15,8 +15,8 @@ export type ModelPrefs = {
 
 const KEY = "aso.modelPrefs.v1";
 
-export const CTX_STEPS = [8192, 16384, 32768, 65536, 131072, 200000] as const;
-export const CTX_LABELS = ["8K", "16K", "32K", "64K", "128K", "200K"];
+export const CTX_STEPS = [8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576] as const;
+export const CTX_LABELS = ["8K", "16K", "32K", "64K", "128K", "256K", "512K", "1M"];
 export const REASONING_LABELS = ["Выкл", "Низкое", "Среднее", "Высокое"];
 export const REASONING_API = ["", "low", "medium", "high"] as const;
 
@@ -66,8 +66,12 @@ export function ctxIndex(ctx: number): number {
   return best;
 }
 
-/** «131072» → «131K», «200000» → «200K». */
+/** «131072» → «131K», «1000000» → «1M». */
 export function fmtTokens(n: number): string {
+  if (n >= 1048576) {
+    const m = n / 1048576;
+    return `${m >= 10 ? Math.round(m) : Math.round(m * 10) / 10}M`;
+  }
   if (n >= 1000) return `${Math.round(n / 1000)}K`;
   return String(n);
 }
@@ -75,15 +79,16 @@ export function fmtTokens(n: number): string {
 /**
  * Шаги ползунка под конкретную модель: сверху — то, что провайдер реально
  * отдал в /models, ниже — стандартная лестница. Если провайдер молчит,
- * остаётся лестница до 200K.
+ * остаётся лестница до 200K (это осторожное значение, а не потолок модели).
  */
 export function ctxStepsFor(max?: number): { steps: number[]; labels: string[] } {
-  const cap = Number.isFinite(max) && (max as number) > 0 ? (max as number) : 200000;
+  const known = Number.isFinite(max) && (max as number) > 0;
+  const cap = known ? (max as number) : 200000;
   const steps: number[] = CTX_STEPS.filter((s) => s <= cap);
   if (steps.length === 0) steps.push(Math.min(cap, 8192));
   const last = steps[steps.length - 1];
   // реальный максимум провайдера не обязан совпадать со ступенькой
-  if (cap > last && cap <= 200000) steps.push(Math.floor(cap));
+  if (cap > last) steps.push(Math.floor(cap));
   return { steps, labels: steps.map(fmtTokens) };
 }
 

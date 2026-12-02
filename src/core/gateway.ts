@@ -657,10 +657,12 @@ const MAX_CONTEXT_CHARS = 28_000;
 const KEEP_HEAD = 4;
 const KEEP_TAIL = 22;
 
-export function compressContext(messages: any[], ratio = 1): any[] {
+export function compressContext(messages: any[], ratio = 1, baseChars = MAX_CONTEXT_CHARS): any[] {
   // порог сжатия задаётся в настройках (compressionThreshold 0.1–0.95 от лимита),
-  // раньше он игнорировался и ползунок ни на что не влиял
-  const maxChars = Math.max(6_000, Math.round(MAX_CONTEXT_CHARS * Math.min(1, Math.max(0.1, ratio))));
+  // раньше он игнорировался и ползунок ни на что не влиял.
+  // baseChars приходит из реального окна модели: на 1M контекста резать
+  // историю на 28k символах — это и было «модель забыла всё» из баг-репорта.
+  const maxChars = Math.max(6_000, Math.round(baseChars * Math.min(1, Math.max(0.1, ratio))));
   const total = messages.reduce((s, m) => s + (typeof m.content === "string" ? m.content.length : 200), 0);
   if (total <= maxChars) return messages;
   if (messages.length <= KEEP_HEAD + KEEP_TAIL + 4) return messages;
@@ -780,7 +782,7 @@ async function maybeCompact(
   const key = `${model.baseUrl}|${model.modelName}`;
   const tpm = tpmLimits.get(key);
   // Окно — не больше того, что провайдер реально отдал в /models.
-  const window = Math.min(options.contextWindow ?? 200_000, peekMeta(model)?.ctx ?? 200_000);
+  const window = Math.min(options.contextWindow ?? 1_048_576, peekMeta(model)?.ctx ?? 1_048_576);
   const toolsTokens = Math.ceil(JSON.stringify(tools).length / 3.2);
   const maxOut = Math.min(outLimits.get(key) ?? 4096, 4096);
   const sysChars = messages
@@ -943,7 +945,12 @@ async function streamAgentChatInner(
         options,
         ctrl.signal,
       );
-      messages = compacted === messages ? compressContext(messages, compressionRatio) : compacted;
+      const win = Math.min(options?.contextWindow ?? 1_048_576, peekMeta(model)?.ctx ?? 1_048_576);
+      const winChars = Math.round(win * 3.2 * 0.9);
+      messages =
+        compacted === messages
+          ? compressContext(messages, compressionRatio, Math.max(MAX_CONTEXT_CHARS, winChars))
+          : compacted;
     }
     let r: AgentRequestResult;
     try {

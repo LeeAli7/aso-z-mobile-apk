@@ -11,6 +11,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 
 import { config } from "./env";
+import { trace } from "./trace";
 import { normalizeChatUrl } from "./url";
 
 export type ModelMeta = {
@@ -48,6 +49,27 @@ function pickEntry(json: any, id: string): any | null {
   return list.find((m) => m && (m.id === id || m.name === id)) ?? null;
 }
 
+/**
+ * Семейства, у которых рассуждение есть по факту, хотя провайдер о нём молчит
+ * (Groq не отдаёт supported_parameters). Нужно, чтобы ползунок не выглядел
+ * «мёртвым» на gpt-oss/o3/claude-4.
+ */
+const REASONING_FAMILY: RegExp[] = [
+  /gpt-oss/i,
+  /(^|[^a-z])o[134](-|$|mini|preview)/i,
+  /gpt-5/i,
+  /claude-(?:[a-z]+-)?(3[.-]7|[4-9])/i,
+  /gemini-(2\.[5-9]|3)/i,
+  /deepseek-(r1|v3\.[12])/i,
+  /qwq|qwen3|thinking|reasoner/i,
+  /magistral|glm-4\.[5-9]|kimi-k2|minimax-m/i,
+];
+
+export function guessReasoning(id: string): boolean | undefined {
+  if (!id) return undefined;
+  return REASONING_FAMILY.some((r) => r.test(id)) ? true : undefined;
+}
+
 /** Разбор записи /models во все известные варианты полей. */
 export function parseMeta(hit: any): ModelMeta | null {
   if (!hit) return null;
@@ -56,6 +78,7 @@ export function parseMeta(hit: any): ModelMeta | null {
     num(hit.context_length) ??
     num(hit.max_context_length) ??
     num(hit.max_input_tokens) ??
+    num(hit.max_model_len) ??
     num(hit.top_provider?.context_length);
   const maxOut =
     num(hit.max_completion_tokens) ??
@@ -66,6 +89,8 @@ export function parseMeta(hit: any): ModelMeta | null {
   if (Array.isArray(params)) reasoning = params.some((p: unknown) => /reason|thinking/i.test(String(p)));
   else if (typeof hit.capabilities?.reasoning === "boolean") reasoning = hit.capabilities.reasoning;
   else if (typeof hit.reasoning === "boolean") reasoning = hit.reasoning;
+  // Провайдер молчит — смотрим на семейство модели.
+  if (reasoning === undefined) reasoning = guessReasoning(String(hit.id ?? hit.name ?? ""));
   if (!ctx && !maxOut && reasoning === undefined) return null;
   return { ctx, maxOut, reasoning, at: Date.now() };
 }
@@ -121,7 +146,14 @@ export async function loadMeta(model: Probe, force = false): Promise<ModelMeta |
       const json: any = await resp.json();
       const id = model.apiModel ?? model.modelName;
       const meta = parseMeta(pickEntry(json, id)) ?? parseMeta(pickEntry(json, model.modelName));
-      if (!meta) return null;
+      if (!meta) {
+        trace("net", `паспорт ${id}: провайдер не сообщил окно и рассуждение`);
+        return null;
+      }
+      trace(
+        "net",
+        `паспорт ${id}: окно ${meta.ctx ?? "?"}, ответ ${meta.maxOut ?? "?"}, рассуждение ${meta.reasoning === true ? "да" : meta.reasoning === false ? "нет" : "?"}`,
+      );
       mem.set(k, meta);
       void AsyncStorage.setItem(storeKey(k), JSON.stringify(meta)).catch(() => {});
       return meta;
