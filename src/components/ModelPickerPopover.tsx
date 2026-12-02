@@ -11,6 +11,7 @@ import Reanimated, {
 import { AppIcon } from "../design-system/components/AppIcon";
 import { StepSlider } from "./StepSlider";
 import { REASONING_LABELS, ctxStepsFor, fmtTokens, type ModelPrefs } from "../core/modelPrefs";
+import { usageKey } from "../core/usage";
 import { fonts, type Theme } from "../theme/tokens";
 
 type Model = {
@@ -27,6 +28,13 @@ const FOOT = 44;
 const PAD = 6;
 const LIST_MAX = 232;
 const PICKED = "#2C2C31";
+
+/** Деньги в шапке: копейки не показываем как ноль. */
+function fmtUsd(v: number): string {
+  if (!Number.isFinite(v) || v <= 0) return "$0";
+  if (v < 0.01) return "<$0,01";
+  return `$${v.toFixed(2).replace(".", ",")}`;
+}
 
 /**
  * Окно выбора модели — по макету v2 (model-picker-spec.md), ДВА окна.
@@ -52,6 +60,8 @@ export function ModelPickerPopover({
   progress,
   maxCtx,
   reasoningOk,
+  cost,
+  modelCosts,
 }: {
   open: boolean;
   models: Model[];
@@ -70,6 +80,10 @@ export function ModelPickerPopover({
   maxCtx?: number;
   /** Провайдер сообщил, что рассуждение не поддерживается. */
   reasoningOk?: boolean;
+  /** Потрачено в этом чате, USD — показываем в шапке рядом с моделью. */
+  cost?: number;
+  /** Потрачено по каждой модели, ключ usageKey(провайдер, модель). */
+  modelCosts?: Record<string, number>;
 }) {
   const [lastParam, setLastParam] = useState<"reason" | "ctx" | null>(null);
   const [param, setParam] = useState<"reason" | "ctx" | null>(null);
@@ -170,6 +184,16 @@ export function ModelPickerPopover({
           <Text numberOfLines={1} style={{ flex: 1, color: theme.text, fontSize: 14, fontFamily: fonts.sansDemi }}>
             {cur?.displayName ?? "Модель"}
           </Text>
+          {cost != null && cost > 0 ? (
+            <View style={{ alignItems: "flex-end", marginRight: 2 }}>
+              <Text style={{ color: theme.text, fontSize: 13, fontFamily: fonts.mono }}>
+                {fmtUsd(cost)}
+              </Text>
+              <Text style={{ color: theme.mute, fontSize: 8, fontFamily: fonts.mono, letterSpacing: 0.6, marginTop: 1 }}>
+                ЗА СЕССИЮ
+              </Text>
+            </View>
+          ) : null}
           <AppIcon name="chevron-down" size={14} color={theme.dim} />
         </Pressable>
 
@@ -219,6 +243,17 @@ export function ModelPickerPopover({
                           </Text>
                         ) : null}
                       </View>
+                      {(() => {
+                        const exact = modelCosts?.[usageKey(m.providerName ?? "", m.modelName)];
+                        const loose = exact ?? Object.entries(modelCosts ?? {})
+                          .filter(([k]) => k.endsWith(`:${m.modelName}`))
+                          .reduce((s, [, v]) => s + v, 0);
+                        return loose > 0 ? (
+                          <Text style={{ color: theme.mute, fontSize: 11, fontFamily: fonts.mono }}>
+                            {fmtUsd(loose)}
+                          </Text>
+                        ) : null;
+                      })()}
                       {on ? <AppIcon name="check" size={18} color={theme.text} /> : null}
                     </Pressable>
                   );

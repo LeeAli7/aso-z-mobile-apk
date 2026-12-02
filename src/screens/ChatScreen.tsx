@@ -37,12 +37,14 @@ import { AttachmentStrip } from "../components/AttachmentStrip";
 import { ModelPickerPopover } from "../components/ModelPickerPopover";
 import RecTimer from "../components/RecTimer";
 import { WaitLabel } from "../components/WaitLabel";
+import { CodeSheet, ChainSheet } from "../components/TurnSheets";
 import { RetryBar } from "../components/RetryBar";
 import { toolsToFail } from "../core/turnState";
 import type { RetryInfo } from "../core/gateway";
 import { DEFAULT_PREFS, clampCtx, hasPrefs, loadPrefs, savePrefs, type ModelPrefs } from "../core/modelPrefs";
 import { loadMeta, peekMeta, type ModelMeta } from "../core/modelMeta";
 import { loadSummary, type StoredSummary } from "../core/compaction";
+import { readSessionCost, costByModel } from "../core/usage";
 import { ApertureSpin } from "../design-system/components/ApertureMark";
 
 import { useApp, genId, Msg, Session } from "../store/AppStore";
@@ -303,6 +305,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const [bgOpen, setBgOpen] = useState(false);
   const [summary, setSummary] = useState<StoredSummary | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [spend, setSpend] = useState(0);
+  const [modelCosts, setModelCosts] = useState<Record<string, number>>({});
+  const [chainTarget, setChainTarget] = useState<Msg[] | null>(null);
   const [bgTasks, setBgTasks] = useState<PopoverTask[]>([]);
   const [bgCount, setBgCount] = useState(0);
 
@@ -861,6 +866,12 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     }
     void loadSummary(id).then((s) => {
       if (alive) setSummary(s);
+    });
+    void readSessionCost(id).then((c) => {
+      if (alive) setSpend(c?.usd ?? 0);
+    });
+    void costByModel().then((c) => {
+      if (alive) setModelCosts(c);
     });
     return () => {
       alive = false;
@@ -2522,6 +2533,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
               isLast={index === chainGroups.length - 1}
               theme={theme}
               onDetail={setDetailTarget}
+              onChain={setChainTarget}
               onCopy={copyMsg}
               onShare={shareMsg}
               onEdit={startEdit}
@@ -2726,18 +2738,14 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             ) : null}
             </View>
             {recording ? <RecTimer color={theme.mute} fontFamily={fonts.mono} /> : null}
-            {/* правая группа: действие + live. Появление и исчезновение — фейд
-                с плавным изменением ширины, а не щелчок на ровном месте. */}
-            <Reanimated.View
-              layout={LinearTransition.duration(180)}
-              style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}
-            >
-            <Reanimated.View
-              key={isStreaming(active?.id) ? "stop" : !recording && text.trim() ? "send" : "mic"}
-              entering={FadeIn.duration(130)}
-              exiting={FadeOut.duration(100)}
-              layout={LinearTransition.duration(180)}
-            >
+            {/* правая группа: действие + live.
+                ВАЖНО: без layout-анимаций. Reanimated LinearTransition на
+                вложенных видах в капсуле оставлял «призрак» кнопки live за
+                правым краем экрана (та самая уехавшая кнопка), а капсула при
+                этом не дотягивалась до края. Здесь всё ставится раскладкой,
+                пружинки только на иконках. */}
+            <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
+            <View style={{ width: 44, height: 44 }}>
             {isStreaming(active?.id) ? (
               <Pressable
                 onPressIn={() => {
@@ -2799,16 +2807,12 @@ export function ChatScreen({ navigation }: { navigation: any }) {
                 <AppIcon name="mic" size={22} strokeWidth={2.2} color={recording ? theme.danger : theme.text} />
               </Pressable>
             )}
-            </Reanimated.View>
+            </View>
             {/* Live-режим: справа от микрофона. Как только в поле появился
                 текст — голос и live убираются целиком, а отправка встаёт
                 на место live, в самый правый слот капсулы. */}
             {!text.trim() && !isStreaming(active?.id) ? (
-            <Reanimated.View
-              entering={FadeIn.duration(130)}
-              exiting={FadeOut.duration(100)}
-              layout={LinearTransition.duration(180)}
-            >
+            <View style={{ width: 44, height: 44 }}>
             <Pressable
               disabled={recording}
               onPress={() => {
@@ -2825,9 +2829,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             >
               <AppIcon name="live" size={22} color={theme.text} />
             </Pressable>
-            </Reanimated.View>
+            </View>
             ) : null}
-            </Reanimated.View>
+            </View>
           </Glass>
           </View>
           </Reanimated.View>
@@ -2933,6 +2937,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         onPrefs={applyPrefs}
         maxCtx={meta?.ctx}
         reasoningOk={meta?.reasoning}
+        cost={spend}
+        modelCosts={modelCosts}
         onAdd={() => {
           setModelPickerOpen(false);
           navigation.navigate("Providers");
@@ -2952,24 +2958,54 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         onEdit={(m) => { startEdit(m); setMsgMenuTarget(null); }}
       />
 
-      {/* ── Детали команды/раздумий — bottom-sheet как окно сессии ── */}
-      <Sheet visible={!!detailTarget} onClose={() => setDetailTarget(null)} title={detailTarget?.tool ? "Ход выполнения" : "Думаю"} snapPoints={["auto"]} autoMaxPct={60}>
-        {detailTarget && (
-          <>
-            {detailTarget.tool ? (
-              <Text selectable style={{ color: theme.text, fontSize: 12.5, fontFamily: fonts.mono, backgroundColor: theme.surface2, borderRadius: 20, padding: 12, lineHeight: 19 }}>
-                {detailTarget.tool.trim()}
-                {detailTarget.toolOutput ? `\n\n${detailTarget.toolOutput.trim()}` : ""}
-              </Text>
-            ) : null}
-            {detailTarget.thinking ? (
-              <Text selectable style={{ color: theme.dim, fontFamily: fonts.mono, fontSize: 12.5, lineHeight: 19 }}>
-                {inlineFormulaText(detailTarget.thinking.trim())}
-              </Text>
-            ) : null}
-          </>
-        )}
-      </Sheet>
+      {/* ── Код / команда / раздумья — окно с двумя положениями (полу и 80%) ── */}
+      <CodeSheet
+        visible={!!detailTarget}
+        onClose={() => setDetailTarget(null)}
+        name={detailTarget?.toolName}
+        args={detailTarget?.toolArgs}
+        title={
+          detailTarget?.toolName && detailTarget?.toolArgs
+            ? "Правка файла"
+            : detailTarget?.tool
+              ? "Выполнение команды"
+              : "Рассуждение"
+        }
+        fallback={
+          detailTarget?.tool
+            ? `${String(detailTarget.tool).trim()}${detailTarget.toolOutput ? `\n\n${String(detailTarget.toolOutput).trim()}` : ""}`
+            : inlineFormulaText(detailTarget?.thinking?.trim() ?? "")
+        }
+        theme={theme}
+      />
+
+      {/* ── Вся цепочка хода — по тапу на «Ход · N шагов» ── */}
+      <ChainSheet
+        visible={!!chainTarget}
+        onClose={() => setChainTarget(null)}
+        theme={theme}
+        subtitle={`${(chainTarget ?? []).filter((m) => m.tool || m.thinking).length} шагов`}
+        steps={(chainTarget ?? []).flatMap((m) => {
+          const out: { label: string; detail?: string; state: "done" | "live" | "idle" }[] = [];
+          if (m.thinking) {
+            const first = String(m.thinking).trim().split("\n")[0] ?? "";
+            out.push({
+              label: first.length > 90 ? `${first.slice(0, 90)}…` : first || "Размышление",
+              detail: m.streaming ? "сейчас" : undefined,
+              state: m.streaming ? "live" : "done",
+            });
+          }
+          if (m.tool) {
+            const name = m.toolName ? `${m.toolName} · ` : "";
+            out.push({
+              label: String(m.tool).trim().split("\n")[0] ?? "",
+              detail: `${name}${m.toolState === "error" ? "ошибка" : m.toolState === "loading" ? "сейчас" : "готово"}`,
+              state: m.toolState === "error" ? "idle" : m.toolState === "loading" ? "live" : "done",
+            });
+          }
+          return out;
+        })}
+      />
 
       {/* ── Edit message (изменить отправленное сообщение) ── */}
       <Sheet
@@ -3420,10 +3456,11 @@ function groupSig(g: any): string {
  */
 const MsgRow = React.memo(
   function MsgRow({
-    g, isLast, theme, onDetail, onCopy, onShare, onEdit, onLongPress, onRetry, t,
+    g, isLast, theme, onDetail, onChain, onCopy, onShare, onEdit, onLongPress, onRetry, t,
   }: {
     g: any; sig: string; isLast: boolean; theme: any; t: (key: any, params?: any) => string;
     onDetail: (m: Msg) => void;
+    onChain?: (ms: Msg[]) => void;
     onCopy: (m: Msg) => void; onShare: (m: Msg) => void;
     onEdit: (m: Msg) => void; onLongPress: (m: Msg, x?: number, y?: number) => void;
     onRetry?: (m: Msg) => void;
@@ -3436,6 +3473,17 @@ const MsgRow = React.memo(
       return (
         <View style={{ width: "94%", alignSelf: "flex-start", marginBottom: 10 }}>
           <View style={{ width: "100%", paddingLeft: 4, paddingRight: 4 }}>
+            <Pressable
+              onPress={() => onChain?.(g.msgs)}
+              hitSlop={6}
+              style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 6, marginBottom: 2 }}
+              accessibilityLabel="Показать весь ход агента"
+            >
+              <Text style={{ color: theme.mute, fontSize: 10.5, fontFamily: fonts.mono, letterSpacing: 0.5 }}>
+                ХОД · {chainTools.length + (chainText ? 1 : 0)} {chainTools.length + (chainText ? 1 : 0) === 1 ? "ШАГ" : "ШАГА"}
+              </Text>
+              <AppIcon name="chevron-right" size={12} color={theme.mute} />
+            </Pressable>
             {chainText ? (
               <ThinkingBlock
                 text={chainText}

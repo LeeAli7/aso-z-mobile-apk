@@ -1047,7 +1047,13 @@ async function streamAgentChatInner(
       trace("turn", `шаг ${iter + 1}: вызовов ${r.calls.length}, текста ${String(r.text ?? "").length} симв, рассуждения ${String(r.reasoning ?? "").length} симв${stepCost !== null ? `, ≈ $${stepCost.toFixed(5)}` : ""}`);
       const key = model.modelName || "unknown";
       const prov = model.providerName ?? String(model.providerIdx ?? "");
-      import("./usage").then((m) => m.recordUsage(key, prov, u)).catch(() => {});
+      import("./usage")
+        .then((m) => {
+          void m.recordUsage(key, prov, u);
+          // Цена этого шага — в копилку чата: её видно в окне модели.
+          if (options?.sessionId) void m.recordSessionCost(options.sessionId, stepCost, u);
+        })
+        .catch(() => {});
     }
 
     // ── АНТИ-ОБРЫВ (все тулы): стрим не завершился штатно ([DONE]/finish_reason stop/tool_calls) ──

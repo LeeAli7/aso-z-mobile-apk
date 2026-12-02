@@ -145,3 +145,74 @@ export async function clearUsage(): Promise<void> {
     await AsyncStorage.removeItem(KEY);
   } catch {}
 }
+
+// ── Трата по чату (как в OpenCode: цена видна в окне модели) ────────────────
+// Отдельный ключ, потому что старая сводка общая по моделям и не знает, к
+// какому чату относится. Здесь — сумма на каждый sessionId.
+
+export interface SessionCost {
+  usd: number;
+  promptTokens: number;
+  completionTokens: number;
+  calls: number;
+  updatedAt: number;
+}
+
+const SKEY = "aso_session_cost";
+
+async function loadSessions(): Promise<Record<string, SessionCost>> {
+  try {
+    const raw = await AsyncStorage.getItem(SKEY);
+    if (!raw) return {};
+    const obj = JSON.parse(raw);
+    return obj && typeof obj === "object" ? (obj as Record<string, SessionCost>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Добавить цену шага к чату. Никогда не бросает. */
+export async function recordSessionCost(
+  sessionId: string,
+  usd: number | null,
+  u?: { promptTokens?: number; completionTokens?: number; cachedTokens?: number; cacheWriteTokens?: number; totalTokens?: number },
+): Promise<void> {
+  if (!sessionId) return;
+  try {
+    const all = await loadSessions();
+    const cur = all[sessionId] ?? { usd: 0, promptTokens: 0, completionTokens: 0, calls: 0, updatedAt: 0 };
+    if (usd && Number.isFinite(usd)) cur.usd += usd;
+    cur.promptTokens += Math.max(0, u?.promptTokens ?? 0);
+    cur.completionTokens += Math.max(0, u?.completionTokens ?? 0);
+    cur.calls += 1;
+    cur.updatedAt = Date.now();
+    all[sessionId] = cur;
+    // держим последние 60 чатов
+    const keys = Object.keys(all);
+    if (keys.length > 60) {
+      keys
+        .sort((a, b) => (all[a].updatedAt ?? 0) - (all[b].updatedAt ?? 0))
+        .slice(0, keys.length - 60)
+        .forEach((k) => delete all[k]);
+    }
+    await AsyncStorage.setItem(SKEY, JSON.stringify(all));
+  } catch {}
+}
+
+/** Сколько потрачено в чате; null — ещё ничего. */
+export async function readSessionCost(sessionId: string): Promise<SessionCost | null> {
+  if (!sessionId) return null;
+  const all = await loadSessions();
+  return all[sessionId] ?? null;
+}
+
+/** Сумма по каждой модели (ключ как в usageKey) — для списка в окне выбора. */
+export async function costByModel(): Promise<Record<string, number>> {
+  const all = await loadAll();
+  const out: Record<string, number> = {};
+  for (const m of Object.values(all)) {
+    const key = usageKey(m.provider, m.modelKey);
+    out[key] = (out[key] ?? 0) + (costOf(m, m.modelKey) ?? 0);
+  }
+  return out;
+}
