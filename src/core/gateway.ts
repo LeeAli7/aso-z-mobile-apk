@@ -14,6 +14,17 @@ import { executeTool, isKnownTool, toolNames } from "./tools";
 import { sanitizeToolHistory } from "./history";
 import { classifyError, retryWaitMs } from "./errors";
 import { shrinkMessages } from "./shrink";
+import {
+  SUMMARY_RULES,
+  SUMMARY_TEMPLATE,
+  estimateTokens,
+  gradeTranscript,
+  historyCapTokens,
+  loadSummary,
+  needsCompaction,
+  saveSummary,
+  summaryMessage,
+} from "./compaction";
 import { pickMaxOut } from "./modelLimits";
 import { runToolStep } from "./toolStep";
 import { planBudget, planRetry } from "./retryPlan";
@@ -620,6 +631,16 @@ export interface AgentRunOptions {
   onToolProgress?: (msg: string) => void;
   /** Текущее имя чата: модель должна видеть, что он уже назван. */
   sessionTitle?: string;
+  /** Id чата — по нему хранится сводка сжатия. */
+  sessionId?: string;
+  /** Окно контекста из ползунка «Контекст» (8K…200K). */
+  contextWindow?: number;
+  /** Уровень рассуждения из окна модели: 0 — выкл, 1..3. */
+  reasoning?: 0 | 1 | 2 | 3;
+  /** Потолок ответа из настроек (по умолчанию — авто по лимиту провайдера). */
+  maxTokens?: number;
+  /** Сжатие сработало: сколько сообщений свёрнуто в сводку. */
+  onCompacted?: (info: { covered: number; left: number }) => void;
 }
 
 /**
@@ -682,6 +703,111 @@ export interface AgentRequestResult {
 }
 
 
+/**
+ * Запрос-сводка для сжатия сессии. Не стримим: нужен только текст.
+ * Работает только для OpenAI-совместимых провайдеров; для Anthropic/Gemini
+ * возвращаем null и остаёмся на обычной обрезке.
+ */
+async function summarizeSession(model: ModelInfo, transcript: string, signal: AbortSignal): Promise<string | null> {
+  if (isAnthropic(model.baseUrl) || isGemini(model.baseUrl)) return null;
+  try {
+    const url = normalizeChatUrl(model.baseUrl);
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "User-Agent":
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
+      Accept: "application/json",
+    };
+    if (model.apiKey) headers.Authorization = `Bearer ${model.apiKey}`;
+    const resp = await fetch(url, {
+      method: "POST",
+      headers,
+      signal,
+      body: JSON.stringify({
+        model: resolveModelId(model),
+        messages: [
+          { role: "system", content: `${SUMMARY_RULES}\n\n${SUMMARY_TEMPLATE}` },
+          { role: "user", content: transcript },
+        ],
+        temperature: 0.2,
+        max_tokens: 1200,
+        stream: false,
+      }),
+    });
+    if (!resp.ok) {
+      trace("turn", `сводка не вышла: HTTP ${resp.status}`);
+      return null;
+    }
+    const json: any = await resp.json();
+    const text = json?.choices?.[0]?.message?.content;
+    return typeof text === "string" && text.trim() ? text.trim() : null;
+  } catch (e) {
+    trace("turn", `сводка не вышла: ${e instanceof Error ? e.message : String(e)}`);
+    return null;
+  }
+}
+
+/** Хвост истории, который влезает в бюджет (с конца). */
+function takeTail(messages: any[], budgetTokens: number): any[] {
+  const out: any[] = [];
+  let used = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    const t = estimateTokens([m]);
+    if (out.length > 0 && used + t > budgetTokens) break;
+    out.unshift(m);
+    used += t;
+  }
+  return out;
+}
+
+/**
+ * Сжать историю в сводку, если она не влезает в доступный бюджет запроса.
+ * Возвращает новую историю: [system…, сводка, хвост] — или исходную, если
+ * сжимать нечего/не вышло. Сводка сохраняется по sessionId и переживает
+ * перезапуск, поэтому «продолжи» больше не означает «начни заново».
+ */
+async function maybeCompact(
+  model: ModelInfo,
+  messages: any[],
+  tools: { type: "function"; function: unknown }[],
+  options: AgentRunOptions | undefined,
+  signal: AbortSignal,
+): Promise<any[]> {
+  if (!options?.sessionId) return messages;
+  if (isAnthropic(model.baseUrl) || isGemini(model.baseUrl)) return messages;
+  const key = `${model.baseUrl}|${model.modelName}`;
+  const tpm = tpmLimits.get(key);
+  const window = options.contextWindow ?? 200_000;
+  const toolsTokens = Math.ceil(JSON.stringify(tools).length / 3.2);
+  const maxOut = Math.min(outLimits.get(key) ?? 4096, 4096);
+  const sysChars = messages
+    .filter((m) => m?.role === "system")
+    .reduce((s: number, m: any) => s + (typeof m.content === "string" ? m.content.length : 0), 0);
+  const sysTokens = Math.ceil(sysChars / 3.5);
+  // Пол под бюджет: даже если окно/TPM крошечные, сводка + последняя реплика
+  // полезнее, чем молча выброшенная середина. Дальше shrink всё равно ужмёт.
+  const cap = Math.max(900, historyCapTokens({ window, tpm, toolsTokens, maxOut }) - sysTokens);
+
+  const head = messages.filter((m) => m?.role === "system");
+  const body = messages.filter((m) => m?.role !== "system");
+  // system уже вычтен из cap отдельным слагаемым — иначе считали бы дважды.
+  if (!needsCompaction(estimateTokens(body), cap)) return messages;
+
+  const tail = sanitizeToolHistory(takeTail(body, Math.max(300, Math.floor(cap * 0.45))));
+  const rest = body.slice(0, Math.max(0, body.length - tail.length));
+  if (rest.length < 3) return messages;
+
+  const transcript = gradeTranscript(rest, Math.min(18_000, Math.floor(cap * 3.2 * 0.9)));
+  const summary = await summarizeSession(model, transcript, signal);
+  if (!summary) return messages;
+
+  await saveSummary(options.sessionId, summary, rest.length);
+  options.onCompacted?.({ covered: rest.length, left: tail.length });
+  trace("turn", `контекст сжат: ${rest.length} сообщ. → сводка ${summary.length} симв, хвост ${tail.length}`);
+  return [...head, summaryMessage(summary), ...tail];
+}
+
 async function streamAgentChatInner(
   model: ModelInfo,
   initialMessages: ChatMessage[],
@@ -730,6 +856,20 @@ async function streamAgentChatInner(
         role: "system",
         content: sys + "\n\n" + (messages[sysIdx].content || ""),
       };
+  }
+
+  // Сводка прошлых ходов: кладём сразу после system, чтобы её не выкинуло
+  // сжатием (оно держит голову). Без неё после перезапуска «продолжи» снова
+  // означало «начни заново».
+  if (options?.sessionId) {
+    const stored = await loadSummary(options.sessionId);
+    const already = messages.some(
+      (m: any) => typeof m.content === "string" && m.content.startsWith("СВОДКА ПРЕДЫДУЩЕЙ РАБОТЫ"),
+    );
+    if (stored && !already) {
+      const at = messages.findIndex((m: any) => m.role === "system");
+      messages = [...messages.slice(0, at + 1), summaryMessage(stored.text), ...messages.slice(at + 1)];
+    }
   }
 
   let toolsEnabled = true;
@@ -791,13 +931,25 @@ async function streamAgentChatInner(
   } catch {}
 
   for (let iter = 0; ; iter++) {
-    if (compressionOn) messages = compressContext(messages, compressionRatio);
+    if (compressionOn) {
+      // Сначала пробуем сводку (OpenCode-style): она сохраняет смысл, а не
+      // просто режет середину. Если сводка не вышла — старое сжатие.
+      const compacted = await maybeCompact(
+        model,
+        messages,
+        toolsEnabled ? (tools as any) : [],
+        options,
+        ctrl.signal,
+      );
+      messages = compacted === messages ? compressContext(messages, compressionRatio) : compacted;
+    }
     let r: AgentRequestResult;
     try {
       r = await agentRequest(model, messages, toolsEnabled ? tools : [], ctrl.signal, {
         toolChoice: forceTool ? "required" : "auto",
         onRetry: callbacks.onRetry,
         onRetryEnd: callbacks.onRetryEnd,
+        reasoning: options?.reasoning,
       });
       callbacks.onRetryEnd?.();
       if (r.toolChoiceRejected) toolChoiceRejected = true;
@@ -1140,6 +1292,8 @@ export async function agentRequest(
     toolChoice?: "auto" | "required";
     onRetry?: (info: RetryInfo) => void;
     onRetryEnd?: () => void;
+    /** Уровень рассуждения из окна модели: 0 — выкл, 1 — низкий, 2 — средний, 3 — высокий. */
+    reasoning?: 0 | 1 | 2 | 3;
   },
 ): Promise<AgentRequestResult> {
   // Без id модели запрос бессмысленен: провайдер ответит «модель не выбрана»,
@@ -1233,6 +1387,14 @@ export async function agentRequest(
     if (ck) payload.prompt_cache_key = ck;
     if (sendTools && tools.length) payload.tools = tools;
     if (sendTools && reqOpts?.toolChoice === "required" && tools.length) payload.tool_choice = "required";
+    // «Рассуждение» из окна модели. Раньше ползунок сохранялся, но в тело
+    // запроса агента не попадал — уровень не влиял ни на что. OpenAI-совместимым
+    // провайдерам отдаём reasoning_effort; Anthropic/Gemini — отдельные поля,
+    // для них оставляем как есть (иначе 400 на неизвестном параметре).
+    const effReasoning = reqOpts?.reasoning ?? 0;
+    if (effReasoning > 0 && !anth && !gem) {
+      payload.reasoning_effort = (["low", "low", "medium", "high"] as const)[Math.min(3, effReasoning)];
+    }
 
   // Тело собираем один раз, а под Google — чистим УЖЕ СОБРАННОЕ: иначе
   // сообщения из payload перетирались исходными (с пустыми content) и

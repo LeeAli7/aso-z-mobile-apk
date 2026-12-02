@@ -319,7 +319,7 @@ export function ModelPickerPopover({
               text={theme.text}
               dim={theme.dim}
               onCommit={(i) => onPrefs({ ...prefs, ctx: CTX_STEPS[i] })}
-              note={`Потолок ответа — ${CTX_LABELS[ctxIdx]} токенов`}
+              note={`Окно ${CTX_LABELS[ctxIdx]} — при заполнении сжимаю в сводку`}
             />
           </View>
         )}

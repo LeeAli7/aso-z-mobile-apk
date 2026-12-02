@@ -1718,7 +1718,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             onError,
           },
           ctrl.signal,
-          { projectId: proj?.id, cwd: proj ? projectDirPath(proj.id) : undefined, sessionTitle: cur?.name, onToolProgress: (msg) => { beat(sid); if (!getRun(sid).stop) setToolNote(msg); } },
+          { projectId: proj?.id, cwd: proj ? projectDirPath(proj.id) : undefined, sessionTitle: cur?.name, sessionId: sid, contextWindow: prefs.ctx, reasoning: prefs.reasoning, maxTokens: prefs.ctx, onToolProgress: (msg) => { beat(sid); if (!getRun(sid).stop) setToolNote(msg); } },
         );
       } else {
         console.warn("[chat] ход БЕЗ инструментов — модель может прислать код текстом вместо файла");
