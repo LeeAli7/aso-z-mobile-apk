@@ -1292,6 +1292,16 @@ export function isDeepSeek(baseUrl: string, modelId: string): boolean {
   return /deepseek/i.test(`${baseUrl} ${modelId}`);
 }
 
+/**
+ * Модели, у которых размышление не выключается совсем: минимум — самый
+ * низкий уровень. Иначе «Выкл» уходит пустотой, а провайдер включает дефолт.
+ */
+export function lowestEffort(modelId: string): string | null {
+  const m = String(modelId || "").toLowerCase();
+  if (/gpt-5|(^|\/)o[134](-|$)/.test(m)) return "minimal";
+  return null;
+}
+
 async function agentRequest(
   model: ModelInfo,
   messages: any[],
@@ -1320,6 +1330,8 @@ async function agentRequest(
   let cleanedOnce = false;
   let sendTools = true;
   let invalidStage = 0;
+  // Gemini отверг thinkingConfig — второй раз не шлём (флаг живёт между попытками).
+  let noThinkingConfig = false;
   // Свой контроллер, чтобы рвать запрос по таймауту, не отменяя чужой сигнал.
   const ctrl = new AbortController();
   const relayAbort = () => { try { ctrl.abort(); } catch {} };
@@ -1412,6 +1424,14 @@ async function agentRequest(
       if (effReasoning > 0) payload.reasoning_effort = (["", "low", "high", "max"] as const)[Math.min(3, effReasoning)];
     } else if (effReasoning > 0 && !anth && !gem && metaNow?.reasoning !== false) {
       payload.reasoning_effort = (["low", "low", "medium", "high"] as const)[Math.min(3, effReasoning)];
+    } else if (effReasoning === 0 && !anth && !gem) {
+      // Модели, которые не умеют «совсем без размышлений», получают самый
+      // низкий доступный уровень, а не молчание (оно = дефолт провайдера).
+      const low = lowestEffort(wireModel);
+      if (low && metaNow?.reasoning !== false) {
+        payload.reasoning_effort = low;
+        trace("net", `рассуждение выкл → минимальный уровень «${low}» (модель не умеет совсем без него)`);
+      }
     }
 
   // Тело собираем один раз, а под Google — чистим УЖЕ СОБРАННОЕ: иначе
@@ -1425,7 +1445,7 @@ async function agentRequest(
         maxTokens: maxOut,
         temperature: model.temperature ?? 0.7,
         toolChoice: reqOpts?.toolChoice,
-        reasoning: effReasoning,
+        reasoning: noThinkingConfig ? -1 : effReasoning,
         modelId: wireModel,
       })
     : anth
@@ -1497,6 +1517,14 @@ async function agentRequest(
       delete headers["x-goog-api-key"];
       if (model.apiKey) headers.Authorization = `Bearer ${model.apiKey}`;
       console.warn("[gateway] родной Gemini-путь недоступен — повторяю через OpenAI-совместимый слой");
+      continue;
+    }
+    // Gemini: поле thinkingConfig не понравилось (0 у pro, уровень у 4.x,
+    // прокси не знает поля). Снимаем его и повторяем — размышление останется
+    // дефолтным, но запрос пройдёт.
+    if (gem && !noThinkingConfig && resp.status === 400 && /thinking|budget|reasoning/i.test(body)) {
+      noThinkingConfig = true;
+      console.warn("[gateway] Gemini не принял thinkingConfig — повторяю без него");
       continue;
     }
     // 400 с инструментами = «провайдер не умеет tools» ТОЛЬКО если он про них
