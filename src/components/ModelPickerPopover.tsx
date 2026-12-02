@@ -10,7 +10,7 @@ import Reanimated, {
 
 import { AppIcon } from "../design-system/components/AppIcon";
 import { StepSlider } from "./StepSlider";
-import { CTX_LABELS, CTX_STEPS, REASONING_LABELS, type ModelPrefs } from "../core/modelPrefs";
+import { REASONING_LABELS, ctxStepsFor, fmtTokens, type ModelPrefs } from "../core/modelPrefs";
 import { fonts, type Theme } from "../theme/tokens";
 
 type Model = {
@@ -50,6 +50,8 @@ export function ModelPickerPopover({
   onPrefs,
   onAdd,
   progress,
+  maxCtx,
+  reasoningOk,
 }: {
   open: boolean;
   models: Model[];
@@ -64,6 +66,10 @@ export function ModelPickerPopover({
   onAdd: () => void;
   /** прогресс морфа, общий с кнопкой: кнопка гаснет ровно на столько же */
   progress?: SharedValue<number>;
+  /** Настоящее окно контекста из /models провайдера — верхняя ступень ползунка. */
+  maxCtx?: number;
+  /** Провайдер сообщил, что рассуждение не поддерживается. */
+  reasoningOk?: boolean;
 }) {
   const [lastParam, setLastParam] = useState<"reason" | "ctx" | null>(null);
   const [param, setParam] = useState<"reason" | "ctx" | null>(null);
@@ -123,7 +129,10 @@ export function ModelPickerPopover({
   }));
 
   const cur = models.find((m) => m.modelName === current);
-  const ctxIdx = Math.max(0, CTX_STEPS.findIndex((c) => c >= prefs.ctx));
+  // Верхняя ступень — реальное окно модели от провайдера, а не 200K «на глаз».
+  const ctxSteps = ctxStepsFor(maxCtx);
+  const ctxIdx = Math.max(0, ctxSteps.steps.findIndex((c) => c >= prefs.ctx));
+  const reasonLabels = reasoningOk === false ? ["Выкл"] : REASONING_LABELS;
 
   return (
     <Reanimated.View
@@ -217,8 +226,8 @@ export function ModelPickerPopover({
 
           <View style={{ paddingHorizontal: PAD, paddingTop: PAD, paddingBottom: 2 }}>
             {([
-              ["reason", "Рассуждение", REASONING_LABELS[prefs.reasoning]],
-              ["ctx", "Контекст", CTX_LABELS[ctxIdx]],
+              ["reason", "Рассуждение", reasonLabels[prefs.reasoning] ?? "Выкл"],
+              ["ctx", "Контекст", ctxSteps.labels[ctxIdx]],
             ] as const).map(([key, label, val]) => {
               const on = param === key;
               return (
@@ -297,10 +306,14 @@ export function ModelPickerPopover({
           <View style={{ paddingHorizontal: 14 }}>
             <StepSlider
               caption="Рассуждение"
-              steps={[...REASONING_LABELS]}
-              index={prefs.reasoning}
-              value={REASONING_LABELS[prefs.reasoning] ?? "Выкл"}
-              note="Больше шагов — дольше ответ"
+              steps={[...reasonLabels]}
+              index={Math.min(prefs.reasoning, reasonLabels.length - 1)}
+              value={reasonLabels[prefs.reasoning] ?? "Выкл"}
+              note={
+                reasoningOk === false
+                  ? "Провайдер не заявляет рассуждение для этой модели"
+                  : "Больше шагов — дольше ответ"
+              }
               color={theme.text}
               text={theme.text}
               dim={theme.dim}
@@ -311,15 +324,19 @@ export function ModelPickerPopover({
           <View style={{ paddingHorizontal: 14 }}>
             <StepSlider
               caption="Контекст"
-              steps={[...CTX_LABELS]}
+              steps={[...ctxSteps.labels]}
               index={ctxIdx}
-              value={CTX_LABELS[ctxIdx] ?? ""}
+              value={ctxSteps.labels[ctxIdx] ?? ""}
               labelsMode="ends"
               color={theme.text}
               text={theme.text}
               dim={theme.dim}
-              onCommit={(i) => onPrefs({ ...prefs, ctx: CTX_STEPS[i] })}
-              note={`Окно ${CTX_LABELS[ctxIdx]} — при заполнении сжимаю в сводку`}
+              onCommit={(i) => onPrefs({ ...prefs, ctx: ctxSteps.steps[i] })}
+              note={
+                maxCtx
+                  ? `Максимум модели — ${fmtTokens(maxCtx)}; при заполнении сжимаю в сводку`
+                  : "Провайдер не сообщил окно; при заполнении сжимаю в сводку"
+              }
             />
           </View>
         )}

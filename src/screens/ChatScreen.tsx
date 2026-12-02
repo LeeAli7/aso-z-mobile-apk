@@ -40,7 +40,8 @@ import { WaitLabel } from "../components/WaitLabel";
 import { RetryBar } from "../components/RetryBar";
 import { toolsToFail } from "../core/turnState";
 import type { RetryInfo } from "../core/gateway";
-import { DEFAULT_PREFS, loadPrefs, savePrefs, type ModelPrefs } from "../core/modelPrefs";
+import { DEFAULT_PREFS, clampCtx, hasPrefs, loadPrefs, savePrefs, type ModelPrefs } from "../core/modelPrefs";
+import { loadMeta, peekMeta, type ModelMeta } from "../core/modelMeta";
 import { ApertureSpin } from "../design-system/components/ApertureMark";
 
 import { useApp, genId, Msg, Session } from "../store/AppStore";
@@ -808,6 +809,43 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     },
     [model?.modelName],
   );
+  // Паспорт модели: окно контекста, потолок ответа и поддержка рассуждения —
+  // из /models провайдера, а не константы. Пока не пришёл, ползунок живёт на
+  // лестнице до 200K; после — верхняя ступень упирается в реальный максимум.
+  const [meta, setMeta] = useState<ModelMeta | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setMeta(model ? peekMeta(model) : null);
+    if (!model) return;
+    void loadMeta(model).then((m) => {
+      if (alive && m) setMeta(m);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [model?.modelName, model?.baseUrl]);
+  // Сохранённый контекст мог быть больше, чем модель отдаёт: подрезаем.
+  useEffect(() => {
+    if (!meta?.ctx || !prefs.ctx) return;
+    if (prefs.ctx > meta.ctx) applyPrefs({ ...prefs, ctx: clampCtx(prefs.ctx, meta.ctx) });
+  }, [meta?.ctx, prefs.ctx]);
+  // Первый раз на этой модели: ползунок сразу встаёт на реальный максимум
+  // провайдера, а не на 8K по умолчанию.
+  useEffect(() => {
+    const name = model?.modelName;
+    const cap = meta?.ctx;
+    if (!name || !cap) return;
+    let alive = true;
+    void hasPrefs(name).then((exists) => {
+      if (!alive || exists) return;
+      const target = Math.min(cap, 131072);
+      setPrefs({ ...DEFAULT_PREFS, ctx: target });
+      void savePrefs(name, { ...DEFAULT_PREFS, ctx: target });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [model?.modelName, meta?.ctx]);
   // встроенных моделей больше нет: пока своя не добавлена — «Модель», а не «Aso»
   const modelName = model?.displayName ?? "Модель";
   // Активный vibe-проект сессии (контекст агента).
@@ -2851,6 +2889,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         screenW={screenW}
         prefs={prefs}
         onPrefs={applyPrefs}
+        maxCtx={meta?.ctx}
+        reasoningOk={meta?.reasoning}
         onAdd={() => {
           setModelPickerOpen(false);
           navigation.navigate("Providers");

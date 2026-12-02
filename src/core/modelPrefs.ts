@@ -48,9 +48,47 @@ export async function savePrefs(modelName: string, prefs: ModelPrefs): Promise<v
   } catch {}
 }
 
+/** Пользователь уже трогал ползунки этой модели? */
+export async function hasPrefs(modelName: string): Promise<boolean> {
+  try {
+    const raw = await AsyncStorage.getItem(KEY);
+    const all: All = raw ? JSON.parse(raw) : {};
+    return !!all[modelName];
+  } catch {
+    return false;
+  }
+}
+
 /** Ближайший разрешённый шаг контекста (провайдер может не знать 200K). */
 export function ctxIndex(ctx: number): number {
   let best = 0;
   for (let i = 0; i < CTX_STEPS.length; i++) if (CTX_STEPS[i] <= ctx) best = i;
   return best;
+}
+
+/** «131072» → «131K», «200000» → «200K». */
+export function fmtTokens(n: number): string {
+  if (n >= 1000) return `${Math.round(n / 1000)}K`;
+  return String(n);
+}
+
+/**
+ * Шаги ползунка под конкретную модель: сверху — то, что провайдер реально
+ * отдал в /models, ниже — стандартная лестница. Если провайдер молчит,
+ * остаётся лестница до 200K.
+ */
+export function ctxStepsFor(max?: number): { steps: number[]; labels: string[] } {
+  const cap = Number.isFinite(max) && (max as number) > 0 ? (max as number) : 200000;
+  const steps: number[] = CTX_STEPS.filter((s) => s <= cap);
+  if (steps.length === 0) steps.push(Math.min(cap, 8192));
+  const last = steps[steps.length - 1];
+  // реальный максимум провайдера не обязан совпадать со ступенькой
+  if (cap > last && cap <= 200000) steps.push(Math.floor(cap));
+  return { steps, labels: steps.map(fmtTokens) };
+}
+
+/** Не даём сохранённому значению превысить максимум модели. */
+export function clampCtx(ctx: number, max?: number): number {
+  if (!Number.isFinite(max) || !max || max <= 0) return ctx;
+  return Math.min(ctx, Math.floor(max));
 }

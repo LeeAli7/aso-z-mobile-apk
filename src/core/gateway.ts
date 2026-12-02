@@ -26,6 +26,7 @@ import {
   summaryMessage,
 } from "./compaction";
 import { pickMaxOut } from "./modelLimits";
+import { loadMeta, markNoReasoning, peekMeta } from "./modelMeta";
 import { runToolStep } from "./toolStep";
 import { planBudget, planRetry } from "./retryPlan";
 import { isGoogleEndpoint, isGoogleModel, sanitizeGoogleBody } from "./googleBody";
@@ -778,7 +779,8 @@ async function maybeCompact(
   if (isAnthropic(model.baseUrl) || isGemini(model.baseUrl)) return messages;
   const key = `${model.baseUrl}|${model.modelName}`;
   const tpm = tpmLimits.get(key);
-  const window = options.contextWindow ?? 200_000;
+  // Окно — не больше того, что провайдер реально отдал в /models.
+  const window = Math.min(options.contextWindow ?? 200_000, peekMeta(model)?.ctx ?? 200_000);
   const toolsTokens = Math.ceil(JSON.stringify(tools).length / 3.2);
   const maxOut = Math.min(outLimits.get(key) ?? 4096, 4096);
   const sysChars = messages
@@ -1260,25 +1262,11 @@ function prefetchMaxOut(model: ModelInfo): void {
   const key = `${model.baseUrl}|${model.modelName}`;
   if (outProbed.has(key) || isAnthropic(model.baseUrl)) return;
   outProbed.add(key);
-  (async () => {
-    try {
-      const base = normalizeChatUrl(model.baseUrl).replace(/\/chat\/completions.*$/, "");
-      let url = `${base}/models`;
-      if (Platform.OS === "web") url = `${config.apiBase}/api/mobile/gw?url=${encodeURIComponent(url)}`;
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 4000);
-      const headers: Record<string, string> = { Accept: "application/json" };
-      if (model.apiKey) headers.Authorization = `Bearer ${model.apiKey}`;
-      const resp = await fetch(url, { headers, signal: ctrl.signal });
-      clearTimeout(timer);
-      if (!resp.ok) return;
-      const json: any = await resp.json();
-      const n = pickMaxOut(json, model.apiModel ?? model.modelName) ?? pickMaxOut(json, model.modelName);
-      if (n) outLimits.set(key, n);
-    } catch {
-      // нет справочника — остаёмся на 8192
-    }
-  })();
+  // Паспорт модели тянем тем же запросом: /models отдаёт и окно контекста,
+  // и потолок ответа, и поддержку рассуждения — второй раз не ходим.
+  void loadMeta(model).then((m) => {
+    if (m?.maxOut) outLimits.set(key, Math.min(m.maxOut, 32768));
+  });
 }
 
 /** Один запрос к провайдеру: стриминг + накопление tool_calls. */
@@ -1392,7 +1380,8 @@ export async function agentRequest(
     // провайдерам отдаём reasoning_effort; Anthropic/Gemini — отдельные поля,
     // для них оставляем как есть (иначе 400 на неизвестном параметре).
     const effReasoning = reqOpts?.reasoning ?? 0;
-    if (effReasoning > 0 && !anth && !gem) {
+    const metaNow = peekMeta(model);
+    if (effReasoning > 0 && !anth && !gem && metaNow?.reasoning !== false) {
       payload.reasoning_effort = (["low", "low", "medium", "high"] as const)[Math.min(3, effReasoning)];
     }
 
@@ -1488,6 +1477,15 @@ export async function agentRequest(
       delete payload.prompt_cache_key;
       wireBody = JSON.stringify(payload);
       console.warn("[gateway] провайдер не знает prompt_cache_key — повторяю без поля");
+      continue;
+    }
+    // 0a) провайдер не знает reasoning_effort — снимаем поле, запоминаем в
+    //     паспорте модели и повторяем: иначе выбранное «Рассуждение» роняло ход.
+    if (resp.status === 400 && (payload as any).reasoning_effort && /reason|unknown (field|parameter)|unrecognized|unsupported/i.test(body)) {
+      delete (payload as any).reasoning_effort;
+      markNoReasoning(model);
+      wireBody = JSON.stringify(payload);
+      console.warn("[gateway] провайдер не принял reasoning_effort — повторяю без него");
       continue;
     }
     // 1) сначала чистим историю — инструменты ещё остаются;
