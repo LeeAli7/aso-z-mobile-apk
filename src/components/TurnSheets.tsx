@@ -20,10 +20,46 @@ const ADD_FG = "#8fe8b4";
 const DEL_BG = "rgba(255,69,58,0.09)";
 const DEL_FG = "#ff9a92";
 
+function IconBtn({
+  name,
+  onPress,
+  active,
+  theme,
+  label,
+}: {
+  name: any;
+  onPress: () => void | Promise<void>;
+  active?: boolean;
+  theme: any;
+  label: string;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={10}
+      accessibilityLabel={label}
+      style={({ pressed }) => ({
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: active ? theme.surface2 : "transparent",
+        opacity: pressed ? 0.5 : 1,
+      })}
+    >
+      <AppIcon name={name} size={17} color={active ? theme.text : theme.dim} />
+    </Pressable>
+  );
+}
+
 function CopyBtn({ text, theme }: { text: string; theme: any }) {
   const [done, setDone] = React.useState(false);
   return (
-    <Pressable
+    <IconBtn
+      theme={theme}
+      label={done ? "Скопировано" : "Копировать"}
+      name={done ? "check" : "copy"}
       onPress={async () => {
         try {
           await Clipboard.setStringAsync(text);
@@ -31,30 +67,12 @@ function CopyBtn({ text, theme }: { text: string; theme: any }) {
           setTimeout(() => setDone(false), 1400);
         } catch {}
       }}
-      hitSlop={8}
-      style={({ pressed }) => ({
-        height: 30,
-        paddingHorizontal: 12,
-        borderRadius: 15,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        borderWidth: 1,
-        borderColor: theme.border,
-        opacity: pressed ? 0.6 : 1,
-      })}
-      accessibilityLabel="Копировать код"
-    >
-      <AppIcon name={done ? "check" : "copy"} size={13} color={done ? theme.text : theme.dim} />
-      <Text style={{ color: done ? theme.text : theme.dim, fontSize: 11.5, fontFamily: fonts.sansMedium }}>
-        {done ? "Скопировано" : "Копировать"}
-      </Text>
-    </Pressable>
+    />
   );
 }
 
 /** Строка диффа: номер, знак, текст. Цвет — только для изменения. */
-function Row({ row, theme }: { row: DiffRow; theme: any }) {
+function Row({ row, theme, wrap }: { row: DiffRow; theme: any; wrap: boolean }) {
   const add = row.kind === "add";
   const del = row.kind === "del";
   const no = add ? row.newNo : del ? row.oldNo : row.newNo ?? row.oldNo;
@@ -71,6 +89,7 @@ function Row({ row, theme }: { row: DiffRow; theme: any }) {
       </Text>
       <Text
         selectable
+        numberOfLines={wrap ? undefined : 1}
         style={{
           flex: 1,
           color: add ? ADD_FG : del ? DEL_FG : "#b9b9c0",
@@ -105,6 +124,7 @@ export function CodeSheet({
   fallback?: string;
   theme: any;
 }) {
+  const [wrap, setWrap] = React.useState(true);
   const d = name && args ? diffForTool(name, args, 4000) : null;
   const rows = d?.rows ?? [];
   const copyText = d
@@ -118,12 +138,23 @@ export function CodeSheet({
       onClose={onClose}
       title={title}
       subtitle={sub}
-      action={copyText ? <CopyBtn text={copyText} theme={theme} /> : undefined}
+      action={
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+          <IconBtn
+            name="wrap"
+            active={wrap}
+            theme={theme}
+            label={wrap ? "Без переноса строк" : "Переносить длинные строки"}
+            onPress={() => setWrap((v) => !v)}
+          />
+          {copyText ? <CopyBtn text={copyText} theme={theme} /> : null}
+        </View>
+      }
     >
       {d ? (
         <View style={{ marginHorizontal: -4 }}>
           {rows.map((r, i) => (
-            <Row key={i} row={r} theme={theme} />
+            <Row key={i} row={r} theme={theme} wrap={wrap} />
           ))}
         </View>
       ) : (
@@ -135,51 +166,73 @@ export function CodeSheet({
   );
 }
 
-/** Один шаг цепочки: точка на рельсе + заголовок и суть. */
+/** Значок шага: лампочка — размышление, терминал — команда, файл — правка. */
+const STEP_ICON: Record<string, any> = {
+  think: "bulb",
+  cmd: "terminal",
+  file: "file",
+  read: "eye",
+  search: "search",
+  other: "circle",
+};
+
+/** Один шаг цепочки: значок + заголовок и суть, между ними рельс. */
 function Step({
   label,
   detail,
   state,
+  kind = "other",
   last,
   theme,
+  onPress,
 }: {
   label: string;
   detail?: string;
   state: "done" | "live" | "idle";
+  kind?: string;
   last?: boolean;
   theme: any;
+  onPress?: () => void;
 }) {
+  const live = state === "live";
+  const done = state === "done";
   return (
     <View style={{ flexDirection: "row", gap: 12 }}>
-      <View style={{ width: 15, alignItems: "center" }}>
+      <View style={{ width: 26, alignItems: "center" }}>
         <View
           style={{
-            width: 15,
-            height: 15,
-            borderRadius: 8,
-            marginTop: 1,
+            width: 26,
+            height: 26,
+            borderRadius: 13,
             borderWidth: 1,
-            borderColor: state === "done" ? "#2f7d4d" : state === "live" ? theme.text : theme.border,
-            backgroundColor: state === "done" ? "rgba(51,194,106,0.16)" : state === "live" ? "rgba(255,255,255,0.10)" : "transparent",
+            borderColor: live ? theme.text : theme.border,
+            backgroundColor: live ? "rgba(255,255,255,0.10)" : "transparent",
             alignItems: "center",
             justifyContent: "center",
           }}
         >
-          {state === "done" ? <AppIcon name="check" size={8} color={ADD_FG} /> : null}
-          {state === "live" ? <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: theme.text }} /> : null}
+          <AppIcon
+            name={STEP_ICON[kind] ?? "circle"}
+            size={13}
+            color={live ? theme.text : done ? theme.dim : theme.mute}
+          />
         </View>
-        {!last ? <View style={{ flex: 1, width: 1, backgroundColor: theme.border, marginTop: 2 }} /> : null}
+        {!last ? <View style={{ flex: 1, width: 1, backgroundColor: theme.border, marginTop: 4 }} /> : null}
       </View>
-      <View style={{ flex: 1, paddingBottom: last ? 0 : 18 }}>
-        <Text style={{ color: theme.text, fontSize: 13.5, lineHeight: 19 }} numberOfLines={2}>
+      <Pressable
+        disabled={!onPress}
+        onPress={onPress}
+        style={({ pressed }) => ({ flex: 1, paddingBottom: last ? 0 : 16, paddingTop: 3, opacity: pressed ? 0.55 : 1 })}
+      >
+        <Text style={{ color: live ? theme.text : theme.dim, fontSize: 13.5, lineHeight: 19 }} numberOfLines={2}>
           {label}
         </Text>
         {detail ? (
-          <Text numberOfLines={2} style={{ color: theme.mute, fontSize: 10.5, fontFamily: fonts.mono, marginTop: 3 }}>
+          <Text numberOfLines={2} style={{ color: theme.mute, fontSize: 10.5, fontFamily: fonts.mono, marginTop: 2 }}>
             {detail}
           </Text>
         ) : null}
-      </View>
+      </Pressable>
     </View>
   );
 }
@@ -193,7 +246,13 @@ export function ChainSheet({
 }: {
   visible: boolean;
   onClose: () => void;
-  steps: { label: string; detail?: string; state: "done" | "live" | "idle" }[];
+  steps: {
+    label: string;
+    detail?: string;
+    state: "done" | "live" | "idle";
+    kind?: string;
+    onPress?: () => void;
+  }[];
   theme: any;
   subtitle?: string;
 }) {

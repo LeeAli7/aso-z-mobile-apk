@@ -55,8 +55,8 @@ export function DetailSheet({ visible, onClose, title, subtitle, action, childre
       Animated.spring(y, {
         toValue: v,
         useNativeDriver: true,
-        speed,
-        bounciness: 2,
+        speed: speed + 6,
+        bounciness: 0,
         overshootClamping: true,
       }).start();
     },
@@ -100,14 +100,19 @@ export function DetailSheet({ visible, onClose, title, subtitle, action, childre
       },
       onPanResponderRelease: (_e, g) => {
         const v = rest.current + g.dy;
-        // вниз далеко или быстрый флик — закрываем
-        if (v > Y_HALF + (Y_CLOSED - Y_HALF) * 0.45 || (g.vy > 0.9 && v > Y_HALF + 20)) {
+        // вниз много или резкий флик вниз — закрываем
+        if (g.vy > 1.2 || v > Y_CLOSED - (Y_CLOSED - Y_HALF) * 0.35) {
           close();
           return;
         }
-        // выше середины между полу и полным — раскрываем
-        const mid = (Y_FULL + Y_HALF) / 2;
-        to(v < mid ? Y_FULL : Y_HALF);
+        if (rest.current === Y_FULL) {
+          // из полного: вниз на 40 px или флик — обратно в полу
+          to(g.dy > 40 || g.vy > 0.4 ? Y_HALF : Y_FULL);
+          return;
+        }
+        // снизу: вверх на 40 px или флик вверх — на 82%.
+        // Раньше порог был «выше середины» (≈135 px) — до него не дотягивались.
+        to(g.dy < -40 || g.vy < -0.4 ? Y_FULL : Y_HALF);
       },
       onPanResponderTerminate: () => to(rest.current),
     }),
@@ -137,21 +142,27 @@ export function DetailSheet({ visible, onClose, title, subtitle, action, childre
             paddingBottom: insets.bottom + 8,
           }}
         >
-          {/* шапка: заголовок лежит В градиенте, а не в отдельной плашке */}
-          <View {...pan.panHandlers} style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 3 }}>
+          {/* шапка: компактная, заголовок лежит В градиенте.
+              Высота ~62: полоска, строка, подпись — без пустоты. */}
+          <View
+            {...pan.panHandlers}
+            style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 5, elevation: 6 }}
+          >
             <LinearGradient
               colors={[theme.surface, theme.surface, "rgba(0,0,0,0)"] as any}
-              locations={[0, 0.68, 1]}
-              style={{ paddingTop: 10, paddingBottom: 26, paddingHorizontal: 16 }}
+              locations={[0, 0.72, 1]}
+              style={{ paddingTop: 6, paddingBottom: 18, paddingHorizontal: 16 }}
             >
-              <View style={{ alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: theme.mute, opacity: 0.7 }} />
-              <View style={{ flexDirection: "row", alignItems: "flex-start", marginTop: 12, gap: 10 }}>
-                <View style={{ flex: 1 }}>
-                  <Text numberOfLines={1} style={{ color: theme.text, fontSize: 15.5, fontFamily: fonts.sansDemi, letterSpacing: -0.2 }}>
+              <View style={{ alignItems: "center", paddingVertical: 4 }}>
+                <View style={{ width: 34, height: 3, borderRadius: 2, backgroundColor: theme.mute, opacity: 0.6 }} />
+              </View>
+              <View style={{ flexDirection: "row", alignItems: "center", marginTop: 2, gap: 8 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} style={{ color: theme.text, fontSize: 14.5, fontFamily: fonts.sansDemi, letterSpacing: -0.2 }}>
                     {title}
                   </Text>
                   {subtitle ? (
-                    <Text numberOfLines={1} style={{ color: theme.mute, fontSize: 10.5, fontFamily: fonts.mono, marginTop: 3 }}>
+                    <Text numberOfLines={1} style={{ color: theme.mute, fontSize: 10, fontFamily: fonts.mono, marginTop: 1 }}>
                       {subtitle}
                     </Text>
                   ) : null}
@@ -163,7 +174,12 @@ export function DetailSheet({ visible, onClose, title, subtitle, action, childre
 
           <ScrollView
             style={{ flex: 1 }}
-            contentContainerStyle={{ paddingTop: 92, paddingHorizontal: 16, paddingBottom: 34 }}
+            contentContainerStyle={{
+              paddingTop: subtitle ? 74 : 62,
+              paddingHorizontal: 16,
+              // низ: строки доходят до края, но последнюю можно поднять выше пальца
+              paddingBottom: 64 + insets.bottom,
+            }}
             showsVerticalScrollIndicator={false}
           >
             {children}

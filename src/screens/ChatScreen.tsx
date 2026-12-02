@@ -44,7 +44,7 @@ import type { RetryInfo } from "../core/gateway";
 import { DEFAULT_PREFS, clampCtx, hasPrefs, loadPrefs, savePrefs, type ModelPrefs } from "../core/modelPrefs";
 import { loadMeta, peekMeta, type ModelMeta } from "../core/modelMeta";
 import { loadSummary, type StoredSummary } from "../core/compaction";
-import { readSessionCost, costByModel } from "../core/usage";
+import { readSessionCost } from "../core/usage";
 import { ApertureSpin } from "../design-system/components/ApertureMark";
 
 import { useApp, genId, Msg, Session } from "../store/AppStore";
@@ -306,7 +306,6 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const [summary, setSummary] = useState<StoredSummary | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [spend, setSpend] = useState(0);
-  const [modelCosts, setModelCosts] = useState<Record<string, number>>({});
   const [chainTarget, setChainTarget] = useState<Msg[] | null>(null);
   const [bgTasks, setBgTasks] = useState<PopoverTask[]>([]);
   const [bgCount, setBgCount] = useState(0);
@@ -869,9 +868,6 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     });
     void readSessionCost(id).then((c) => {
       if (alive) setSpend(c?.usd ?? 0);
-    });
-    void costByModel().then((c) => {
-      if (alive) setModelCosts(c);
     });
     return () => {
       alive = false;
@@ -2938,7 +2934,6 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         maxCtx={meta?.ctx}
         reasoningOk={meta?.reasoning}
         cost={spend}
-        modelCosts={modelCosts}
         onAdd={() => {
           setModelPickerOpen(false);
           navigation.navigate("Providers");
@@ -2986,21 +2981,44 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         theme={theme}
         subtitle={`${(chainTarget ?? []).filter((m) => m.tool || m.thinking).length} шагов`}
         steps={(chainTarget ?? []).flatMap((m) => {
-          const out: { label: string; detail?: string; state: "done" | "live" | "idle" }[] = [];
+          const out: {
+            label: string;
+            detail?: string;
+            state: "done" | "live" | "idle";
+            kind?: string;
+            onPress?: () => void;
+          }[] = [];
+          const open = () => {
+            setChainTarget(null);
+            setDetailTarget(m);
+          };
           if (m.thinking) {
             const first = String(m.thinking).trim().split("\n")[0] ?? "";
             out.push({
               label: first.length > 90 ? `${first.slice(0, 90)}…` : first || "Размышление",
-              detail: m.streaming ? "сейчас" : undefined,
+              detail: m.streaming ? "сейчас" : "мысль",
               state: m.streaming ? "live" : "done",
+              kind: "think",
+              onPress: open,
             });
           }
           if (m.tool) {
-            const name = m.toolName ? `${m.toolName} · ` : "";
+            const n = String(m.toolName ?? "").toLowerCase();
+            const kind = /bash|run|exec|shell|terminal|command/.test(n)
+              ? "cmd"
+              : /write|edit|patch|create|apply/.test(n)
+                ? "file"
+                : /read|cat/.test(n)
+                  ? "read"
+                  : /search|grep|find|list|ls/.test(n)
+                    ? "search"
+                    : "other";
             out.push({
               label: String(m.tool).trim().split("\n")[0] ?? "",
-              detail: `${name}${m.toolState === "error" ? "ошибка" : m.toolState === "loading" ? "сейчас" : "готово"}`,
+              detail: `${m.toolName ?? ""}${m.toolState === "error" ? " · ошибка" : m.toolState === "loading" ? " · сейчас" : ""}`,
               state: m.toolState === "error" ? "idle" : m.toolState === "loading" ? "live" : "done",
+              kind,
+              onPress: open,
             });
           }
           return out;
@@ -3466,48 +3484,36 @@ const MsgRow = React.memo(
     onRetry?: (m: Msg) => void;
   }) {
     if (g.kind === "chain") {
-      const chainText = g.msgs.filter((m: any) => m.thinking).map((m: any) => String(m.thinking)).join("\n\n");
-      const chainTools = g.msgs.filter((m: any) => m.tool);
-      const anyStreaming = g.msgs.some((m: any) => m.streaming);
-      const firstThink = g.msgs.find((m: any) => m.thinking);
+      // В ленте от хода остаётся ОДНА строка состояния — её и нажимают.
+      // Размышления, команды и правки живут в окне шагов: в чате они больше
+      // не дублируются, иначе это два места про одно и то же.
+      const msgs: any[] = g.msgs;
+      const live = msgs.some((m) => m.streaming || m.toolState === "loading");
+      const lastTool = [...msgs].reverse().find((m) => m.tool);
+      const lastThink = [...msgs].reverse().find((m) => m.thinking);
+      const raw = lastTool?.tool
+        ? String(lastTool.tool).trim().split("\n")[0]
+        : lastThink?.thinking
+          ? String(lastThink.thinking).trim().split("\n")[0]
+          : "";
+      const status = raw.length > 76 ? `${raw.slice(0, 76)}…` : raw;
       return (
-        <View style={{ width: "94%", alignSelf: "flex-start", marginBottom: 10 }}>
-          <View style={{ width: "100%", paddingLeft: 4, paddingRight: 4 }}>
-            <Pressable
-              onPress={() => onChain?.(g.msgs)}
-              hitSlop={6}
-              style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 6, marginBottom: 2 }}
-              accessibilityLabel="Показать весь ход агента"
-            >
-              <Text style={{ color: theme.mute, fontSize: 10.5, fontFamily: fonts.mono, letterSpacing: 0.5 }}>
-                ХОД · {chainTools.length + (chainText ? 1 : 0)} {chainTools.length + (chainText ? 1 : 0) === 1 ? "ШАГ" : "ШАГА"}
-              </Text>
-              <AppIcon name="chevron-right" size={12} color={theme.mute} />
-            </Pressable>
-            {chainText ? (
-              <ThinkingBlock
-                text={chainText}
-                status={anyStreaming ? "thinking" : "done"}
-                theme={theme}
-                onOpen={() => firstThink && onDetail(firstThink)}
-                bare
-              />
-            ) : null}
-            {chainTools.map((m: any) => (
-              <ToolCard
-                key={m.id}
-                tool={String(m.tool)}
-                state={m.toolState ?? "loading"}
-                output={m.toolOutput}
-                theme={theme}
-                onOpen={() => onDetail(m)}
-                name={m.toolName}
-                args={m.toolArgs}
-                t={t}
-                bare
-              />
-            ))}
-          </View>
+        <View style={{ width: "94%", alignSelf: "flex-start", marginBottom: 10, paddingLeft: 4, paddingRight: 4 }}>
+          <Pressable
+            onPress={() => onChain?.(msgs)}
+            hitSlop={8}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              paddingVertical: 4,
+              opacity: pressed ? 0.55 : 1,
+            })}
+            accessibilityLabel="Открыть шаги агента"
+          >
+            <WaitLabel active={live} text={status} style={{ flex: 1, fontSize: 13.5 }} />
+            <AppIcon name="chevron-right" size={13} color={theme.mute} />
+          </Pressable>
         </View>
       );
     }
