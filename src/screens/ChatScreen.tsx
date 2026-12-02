@@ -56,7 +56,7 @@ import { registerBg, unregisterBg } from "../core/background";
 import { claimDueJobs, setJobResult } from "../core/cron";
 import { runSelfReview } from "../core/selfImprove";
 import { DrawerLineArt } from "../components/DrawerLineArt";
-import { ensureServiceIdle, ensureBatteryExemption, serviceDiagnostics, wake } from "../core/keepAlive";
+import { ensureServiceIdle, ensureBatteryExemption, serviceDiagnostics, serviceLine, wake } from "../core/keepAlive";
 import { BgIndicator } from "../components/BgTasksSheet";
 import { BgTasksPopover, type PopoverTask } from "../components/BgTasksPopover";
 import { renderMarkdown, inlineFormulaText } from "../components/Markdown";
@@ -275,6 +275,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     // висела в середине экрана. Возвращаясь в приложение, сбрасываем высоту.
     const sub = AppState.addEventListener("change", (st) => {
       trace("app", `состояние приложения: ${st}`);
+      // В момент ухода в фон важно знать, действительно ли служба в foreground:
+      // если её нет, Android замораживает JS и ход «умирает» без ошибки.
+      if (st === "background") trace("app", `в фон · ${serviceLine()}`);
       if (st === "active") {
         setKbH(0);
         // Уведомление «готово/сбой» НЕ снимаем при открытии: человек шёл в

@@ -43,11 +43,27 @@ const EXIT_REASON: Record<number, string> = {
 };
 
 function sync() {
+  const on = busy.size > 0;
   try {
-    nativeKeepAlive(busy.size > 0);
+    nativeKeepAlive(on);
   } catch {
     /* без службы работа идёт, просто может уснуть в фоне */
   }
+  // startForeground асинхронный: фиксируем через пару секунд, поднялась ли
+  // служба. Если система отказала — это и есть причина «замирает в фоне».
+  if (on) {
+    setTimeout(() => {
+      console.log(`[fgs] ${serviceLine()}`);
+    }, 2000);
+  }
+}
+
+/** Одна строка состояния службы — для лога и диагностики. */
+export function serviceLine(): string {
+  const st = serviceState();
+  const err = st?.error ? ` (${st.error})` : "";
+  const what = st ? (st.running ? "работает" : "НЕ работает") : "нет метода";
+  return `служба: ${what}${err} · работ: ${busy.size}`;
 }
 
 /** Поставить/снять метку работы. Ключ должен быть уникальным на каждый ход. */
