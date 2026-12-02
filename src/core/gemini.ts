@@ -134,6 +134,9 @@ export interface GeminiRequestInput {
   maxTokens?: number;
   temperature?: number;
   toolChoice?: "auto" | "required";
+  /** 0 — выкл, 1–3 — низкое/среднее/высокое (thinkingBudget/thinkingLevel). */
+  reasoning?: number;
+  modelId?: string;
 }
 
 export function toGeminiBody(input: GeminiRequestInput): Any {
@@ -211,6 +214,18 @@ export function toGeminiBody(input: GeminiRequestInput): Any {
   const gen: Any = {};
   if (typeof input.maxTokens === "number") gen.maxOutputTokens = input.maxTokens;
   if (typeof input.temperature === "number") gen.temperature = input.temperature;
+  // Рассуждение Gemini: 2.5 — бюджет токенов (0 = выключено), 3.x — уровень.
+  if (typeof input.reasoning === "number") {
+    const lvl = Math.min(3, Math.max(0, input.reasoning));
+    const id = String((input as Any).modelId ?? "").toLowerCase();
+    if (id.includes("gemini-3")) {
+      if (lvl > 0) gen.thinkingConfig = { thinkingLevel: lvl === 1 ? "low" : "high" };
+    } else if (id.includes("gemini-2.5")) {
+      // у 2.5-pro нельзя выключить размышление полностью — минимум 128
+      const floor = /pro/.test(id) ? 128 : 0;
+      gen.thinkingConfig = { thinkingBudget: Math.max(floor, [0, 1024, 4096, 16384][lvl]) };
+    }
+  }
   if (Object.keys(gen).length) body.generationConfig = gen;
   return body;
 }

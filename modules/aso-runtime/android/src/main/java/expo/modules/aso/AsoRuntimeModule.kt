@@ -456,9 +456,9 @@ class AsoRuntimeModule : Module() {
                 )
                 val n = androidx.core.app.NotificationCompat.Builder(ctx, CHANNEL_DONE)
                     .setSmallIcon(R.drawable.aso_notif)
-                    .setContentTitle(title)
-                    .setContentText(body)
-                    .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(body))
+                    .setContentTitle(mdRich(title))
+                    .setContentText(mdRich(body))
+                    .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(mdRich(body)))
                     .setContentIntent(pi)
                     .setAutoCancel(true)
                     .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
@@ -487,8 +487,59 @@ class AsoRuntimeModule : Module() {
         }
     }
 
-    // ── Установка bootstrap ───────────────────────────────────────────────────
+    /**
+     * Markdown → Spannable для шторки: **жирный**, `код`, срезанные #, >, -.
+     * Android markdown в уведомлениях не рисует — раньше в тексте приезжали
+     * звёздочки, решётки и обратные кавычки.
+     */
+    private fun mdRich(src: String?): CharSequence {
+        val text = String(src ?: "").replace("\r\n", "\n")
+        if (text.isBlank()) return text
+        val out = StringBuilder(text.length)
+        val ranges = ArrayList<IntArray>()
+        var i = 0
+        while (i < text.length) {
+            if (text.startsWith("**", i) || text.startsWith("__", i)) {
+                val mark = text.substring(i, i + 2)
+                val end = text.indexOf(mark, i + 2)
+                if (end > i + 2) {
+                    val start = out.length
+                    out.append(text, i + 2, end)
+                    ranges.add(intArrayOf(start, out.length))
+                    i = end + 2
+                    continue
+                }
+            }
+            val c = text[i]
+            if (c == '`') {
+                val end = text.indexOf('`', i + 1)
+                if (end > i) {
+                    out.append(text, i + 1, end)
+                    i = end + 1
+                    continue
+                }
+            }
+            if ((c == '#' || c == '>' || c == '-' || c == '*') && (i == 0 || text[i - 1] == '\n')) {
+                i++
+                continue
+            }
+            out.append(c)
+            i++
+        }
+        val sp = android.text.SpannableString(out.toString())
+        for (r in ranges) {
+            if (r[1] > r[0]) {
+                sp.setSpan(
+                    android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                    r[0], r[1],
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+        }
+        return sp
+    }
 
+    // ── Установка bootstrap ───────────────────────────────────────────────────
     private fun installBootstrap() {
         // v2.5.5+: bootstrap теперь содержит python3 (не входит в старые распаковки).
         // Если маркер стоит, но python3 у распакованного bootstrap НЕТ — это старый

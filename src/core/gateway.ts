@@ -681,15 +681,26 @@ export function compressContext(messages: any[], ratio = 1, baseChars = MAX_CONT
   });
 
   const next = [...head, ...pruned, ...tail];
-  if (next.length !== messages.length || total > maxChars) {
-    const after = next.reduce((s, m) => s + (typeof m.content === "string" ? m.content.length : 200), 0);
+  const sizeOf = (arr: any[]) => arr.reduce((s, m) => s + (typeof m.content === "string" ? m.content.length : 200), 0);
+  const after = sizeOf(next);
+  if (after < total) {
     console.log(`[gateway] контекст сжат: ${total} → ${after} симв. (сообщений ${messages.length})`);
   }
-  const nextTotal = next.reduce((s, m) => s + (typeof m.content === "string" ? m.content.length : 200), 0);
-  if (nextTotal <= maxChars) return next;
+  if (after <= maxChars) return next;
 
-  // всё ещё много — режем хвост активных сообщений
-  return [...head, ...pruned.slice(-16), ...tail.slice(-18)].slice(-40);
+  // Всё ещё не влезает — режем середину по бюджету, голову и хвост не трогаем.
+  // Раньше здесь стоял slice(-40): при 31 сообщении он возвращал ВСЁ, то есть
+  // «сжатие» было пустым, а в лог писало «сжат».
+  let keep = pruned;
+  let size = after;
+  while (keep.length > 0 && size > maxChars) {
+    const first = keep[0];
+    size -= typeof first.content === "string" ? first.content.length : 200;
+    keep = keep.slice(1);
+  }
+  const hard = [...head, ...keep, ...tail];
+  console.log(`[gateway] контекст сжат по бюджету: ${total} → ${sizeOf(hard)} симв. (бюджет ${maxChars})`);
+  return hard;
 }
 
 export interface AgentRequestResult {
@@ -1277,7 +1288,11 @@ function prefetchMaxOut(model: ModelInfo): void {
 }
 
 /** Один запрос к провайдеру: стриминг + накопление tool_calls. */
-export async function agentRequest(
+export function isDeepSeek(baseUrl: string, modelId: string): boolean {
+  return /deepseek/i.test(`${baseUrl} ${modelId}`);
+}
+
+async function agentRequest(
   model: ModelInfo,
   messages: any[],
   tools: { type: "function"; function: unknown }[],
@@ -1388,7 +1403,14 @@ export async function agentRequest(
     // для них оставляем как есть (иначе 400 на неизвестном параметре).
     const effReasoning = reqOpts?.reasoning ?? 0;
     const metaNow = peekMeta(model);
-    if (effReasoning > 0 && !anth && !gem && metaNow?.reasoning !== false) {
+    const wireModel = resolveModelId(model);
+    // DeepSeek: рассуждение ВКЛЮЧЕНО по умолчанию, поэтому «Выкл» гасится только
+    // полем thinking.type=disabled. Без него модель думает сама по себе — именно
+    // это видел Али: «привет» без размышлений, а Париж с размышлениями.
+    if (isDeepSeek(model.baseUrl, wireModel)) {
+      payload.thinking = { type: effReasoning > 0 ? "enabled" : "disabled" };
+      if (effReasoning > 0) payload.reasoning_effort = (["", "low", "high", "max"] as const)[Math.min(3, effReasoning)];
+    } else if (effReasoning > 0 && !anth && !gem && metaNow?.reasoning !== false) {
       payload.reasoning_effort = (["low", "low", "medium", "high"] as const)[Math.min(3, effReasoning)];
     }
 
@@ -1403,9 +1425,15 @@ export async function agentRequest(
         maxTokens: maxOut,
         temperature: model.temperature ?? 0.7,
         toolChoice: reqOpts?.toolChoice,
+        reasoning: effReasoning,
+        modelId: wireModel,
       })
     : anth
-      ? toAnthropicBody({ ...payload, messages })
+      ? toAnthropicBody({
+          ...payload,
+          messages,
+          thinking_budget: ([0, 2048, 8192, 16384] as const)[Math.min(3, Math.max(0, effReasoning))],
+        })
       : { ...payload, messages };
   if (!anth && !gem && (isGoogleEndpoint(model.baseUrl) || isGoogleModel(model.apiModel ?? model.modelName))) {
     wireBody = sanitizeGoogleBody(wireBody);
@@ -1493,6 +1521,16 @@ export async function agentRequest(
       markNoReasoning(model);
       wireBody = JSON.stringify(payload);
       console.warn("[gateway] провайдер не принял reasoning_effort — повторяю без него");
+      continue;
+    }
+    // 0b) DeepSeek в режиме размышления требует reasoning_content в истории;
+    //     мы его не храним → честнее выключить рассуждение на эту модель.
+    if (resp.status === 400 && (payload as any).thinking && /reasoning_content|reasoning content/i.test(body)) {
+      delete (payload as any).thinking;
+      delete (payload as any).reasoning_effort;
+      markNoReasoning(model);
+      wireBody = JSON.stringify(payload);
+      console.warn("[gateway] DeepSeek просит reasoning_content в истории — выключаю рассуждение");
       continue;
     }
     // 1) сначала чистим историю — инструменты ещё остаются;

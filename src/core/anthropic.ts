@@ -174,6 +174,15 @@ export function toAnthropicBody(body: Any): Any {
   }
   if (body?.temperature != null) res.temperature = Math.max(0, Math.min(1, Number(body.temperature)));
 
+  // Рассуждение Anthropic: budget_tokens в thinking, иначе поле не шлём
+  // (по умолчанию выключено). max_tokens обязан быть больше бюджета.
+  const tb = Number(body?.thinking_budget) > 0 ? Math.floor(Number(body.thinking_budget)) : 0;
+  if (tb) {
+    res.thinking = { type: "enabled", budget_tokens: tb };
+    res.max_tokens = Math.max(Number(res.max_tokens) || 0, tb + 1024);
+    res.temperature = 1; // с включённым thinking Anthropic принимает только 1
+  }
+
   if (Array.isArray(body?.tools) && body.tools.length) {
     res.tools = body.tools
       .map((t: Any) => {

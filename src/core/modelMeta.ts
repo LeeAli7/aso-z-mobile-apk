@@ -109,6 +109,45 @@ export function markNoReasoning(model: { baseUrl: string; modelName: string }): 
   void AsyncStorage.setItem(storeKey(k), JSON.stringify(next)).catch(() => {});
 }
 
+/** Окно Claude по семейству: Anthropic лимиты в /v1/models не отдаёт. */
+function anthropicCtx(id: string): number {
+  const m = String(id || "").toLowerCase();
+  if (/claude-(sonnet|opus)-4|claude-[a-z-]*4[.-]/.test(m)) return 200000; // 1M только по beta-заголовку
+  return 200000;
+}
+
+/** Список моделей Google: /v1beta/models с ключом в query. */
+async function googleMeta(model: Probe, id: string): Promise<ModelMeta | null> {
+  try {
+    const raw = String(model.baseUrl || "");
+    const origin = (raw.match(/^https?:\/\/[^/]+/) ?? ["https://generativelanguage.googleapis.com"])[0];
+    const ver = /\/(v1beta|v1alpha|v1)(\/|$)/.exec(raw)?.[1] ?? "v1beta";
+    const key = model.apiKey ?? "";
+    const url = `${origin}/${ver}/models?key=${encodeURIComponent(key)}`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    const resp = await fetch(url, {
+      headers: { Accept: "application/json", ...(key ? { "x-goog-api-key": key } : {}) },
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (!resp.ok) return null;
+    const json: any = await resp.json();
+    const list: any[] = Array.isArray(json?.models) ? json.models : [];
+    const hit = list.find((m) => String(m?.name ?? "").replace(/^models\//, "") === id) ??
+      list.find((m) => String(m?.name ?? "").endsWith(`/${id}`));
+    if (!hit) return null;
+    return {
+      ctx: num(hit.inputTokenLimit),
+      maxOut: num(hit.outputTokenLimit),
+      reasoning: !!num(hit.thinking) || /gemini-(2\.[5-9]|3)/i.test(id) || undefined,
+      at: Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Достать паспорт: память → диск → сеть. Никогда не бросает. */
 export async function loadMeta(model: Probe, force = false): Promise<ModelMeta | null> {
   const k = metaKey(model);
@@ -133,6 +172,30 @@ export async function loadMeta(model: Probe, force = false): Promise<ModelMeta |
 
   const job = (async (): Promise<ModelMeta | null> => {
     try {
+      const id = model.apiModel ?? model.modelName;
+      const low = `${model.baseUrl} ${id}`.toLowerCase();
+
+      // Google: свой список /v1beta/models, другие имена полей и ключ в query.
+      if (/generativelanguage\.googleapis\.com|googleapis/.test(low)) {
+        const meta = await googleMeta(model, id);
+        if (meta) {
+          mem.set(k, meta);
+          void AsyncStorage.setItem(storeKey(k), JSON.stringify(meta)).catch(() => {});
+          trace("net", `паспорт ${id}: окно ${meta.ctx ?? "?"}, ответ ${meta.maxOut ?? "?"}, рассуждение ${meta.reasoning ? "да" : "?"} (Google)`);
+          return meta;
+        }
+        return null;
+      }
+
+      // Anthropic окно не публикует (/v1/models без лимитов) — берём по семейству.
+      if (/anthropic\.com|\/v1\/messages/.test(low)) {
+        const meta: ModelMeta = { ctx: anthropicCtx(id), reasoning: guessReasoning(id) ?? true, at: Date.now() };
+        mem.set(k, meta);
+        void AsyncStorage.setItem(storeKey(k), JSON.stringify(meta)).catch(() => {});
+        trace("net", `паспорт ${id}: окно ${meta.ctx} по семейству, рассуждение да (Anthropic)`);
+        return meta;
+      }
+
       const base = normalizeChatUrl(model.baseUrl).replace(/\/chat\/completions.*$/, "");
       let url = `${base}/models`;
       if (Platform.OS === "web") url = `${config.apiBase}/api/mobile/gw?url=${encodeURIComponent(url)}`;
@@ -144,7 +207,6 @@ export async function loadMeta(model: Probe, force = false): Promise<ModelMeta |
       clearTimeout(timer);
       if (!resp.ok) return null;
       const json: any = await resp.json();
-      const id = model.apiModel ?? model.modelName;
       const meta = parseMeta(pickEntry(json, id)) ?? parseMeta(pickEntry(json, model.modelName));
       if (!meta) {
         trace("net", `паспорт ${id}: провайдер не сообщил окно и рассуждение`);

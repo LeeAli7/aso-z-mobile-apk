@@ -83,6 +83,19 @@ function cut(s: string, n: number): string {
   return one.length > n ? `${one.slice(0, n - 1).trimEnd()}…` : one;
 }
 
+/** Markdown → строка для шторки: жирный оставляем (**…**), остальное срезаем. */
+export function plainForNotify(s: string): string {
+  return String(s ?? "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^\s{0,3}[-*+]\s+/gm, "")
+    .replace(/^\s{0,3}>\s?/gm, "")
+    .trim();
+}
+
 /** Ход закончился успешно. */
 export async function notifyTurnDone(opts: {
   sessionName?: string;
@@ -96,7 +109,7 @@ export async function notifyTurnDone(opts: {
   const title = t(opts.lang, "notify_done_title");
   const name = cut(opts.sessionName || t(opts.lang, "notify_session_fallback"), 28);
   const body = opts.text?.trim()
-    ? `${name} — ${cut(opts.text, 160)}`
+    ? `${name} — ${cut(plainForNotify(opts.text), 220)}`
     : `${name} — ${t(opts.lang, "notify_done_body")}`;
   notifyResult(title, body, TAG_DONE);
 }
@@ -112,7 +125,7 @@ export async function notifyTurnFailed(opts: {
   if (!(await ensureNotifyPermission())) return;
   const title = t(opts.lang, "notify_fail_title");
   const name = cut(opts.sessionName || t(opts.lang, "notify_session_fallback"), 28);
-  const reason = cut(opts.reason || t(opts.lang, "notify_fail_body"), 160);
+  const reason = cut(plainForNotify(opts.reason || t(opts.lang, "notify_fail_body")), 200);
   notifyResult(title, `${name} — ${reason}`, TAG_FAIL);
 }
 

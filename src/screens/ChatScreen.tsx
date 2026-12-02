@@ -42,6 +42,7 @@ import { toolsToFail } from "../core/turnState";
 import type { RetryInfo } from "../core/gateway";
 import { DEFAULT_PREFS, clampCtx, hasPrefs, loadPrefs, savePrefs, type ModelPrefs } from "../core/modelPrefs";
 import { loadMeta, peekMeta, type ModelMeta } from "../core/modelMeta";
+import { loadSummary, type StoredSummary } from "../core/compaction";
 import { ApertureSpin } from "../design-system/components/ApertureMark";
 
 import { useApp, genId, Msg, Session } from "../store/AppStore";
@@ -300,6 +301,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const [projects, setProjects] = useState<VibeProject[]>([]);
   // шторка фоновых процессов (рантайм/cron/делегация) — открывается только при наличии запущенных
   const [bgOpen, setBgOpen] = useState(false);
+  const [summary, setSummary] = useState<StoredSummary | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [bgTasks, setBgTasks] = useState<PopoverTask[]>([]);
   const [bgCount, setBgCount] = useState(0);
 
@@ -846,6 +849,23 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       alive = false;
     };
   }, [model?.modelName, meta?.ctx]);
+
+  // Сводка сжатой истории: показываем плашкой над лентой, обновляем по концу хода.
+  const streamingNow = active ? isStreaming(active.id) : false;
+  useEffect(() => {
+    let alive = true;
+    const id = active?.id ?? "";
+    if (!id) {
+      setSummary(null);
+      return;
+    }
+    void loadSummary(id).then((s) => {
+      if (alive) setSummary(s);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [active?.id, streamingNow]);
   // встроенных моделей больше нет: пока своя не добавлена — «Модель», а не «Aso»
   const modelName = model?.displayName ?? "Модель";
   // Активный vibe-проект сессии (контекст агента).
@@ -2346,6 +2366,28 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         <Animated.View style={{ flex: 1, opacity: listFade }}>
         <FlatList<Group>
           ref={listRef}
+          ListHeaderComponent={
+            summary ? (
+              <Pressable
+                onPress={() => setSummaryOpen(true)}
+                style={{
+                  alignSelf: "center",
+                  marginTop: 10,
+                  marginBottom: 2,
+                  paddingHorizontal: 12,
+                  paddingVertical: 6,
+                  borderRadius: 999,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: theme.border,
+                }}
+                accessibilityLabel="Показать сводку сжатой истории"
+              >
+                <Text style={{ color: theme.dim, fontSize: 12 }}>
+                  {`История сжата в сводку · ${summary.covered} сообщ.`}
+                </Text>
+              </Pressable>
+            ) : null
+          }
           style={{ flex: 1 }}
           // Android: без этого горизонтальные жесты внутри ячеек (таблицы)
           // забирает вертикальный список.
@@ -2930,6 +2972,23 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       </Sheet>
 
       {/* ── Edit message (изменить отправленное сообщение) ── */}
+      <Sheet
+        visible={summaryOpen}
+        onClose={() => setSummaryOpen(false)}
+        title="Сводка сжатой истории"
+        snapPoints={["auto"]}
+        autoMaxPct={80}
+      >
+        <Text selectable style={{ color: theme.text, fontSize: 13, lineHeight: 20 }}>
+          {summary?.text ?? ""}
+        </Text>
+        {summary ? (
+          <Text style={{ color: theme.dim, fontSize: 11.5, marginTop: 10 }}>
+            {`Сжато ${summary.covered} сообщ. · ${new Date(summary.at).toLocaleString("ru-RU")}`}
+          </Text>
+        ) : null}
+      </Sheet>
+
       <Sheet visible={!!editTarget} onClose={() => setEditTarget(null)} title="Изменить сообщение" snapPoints={["auto"]} autoMaxPct={92}>
         {editTarget && (
           <>
