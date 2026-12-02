@@ -35,6 +35,8 @@ export interface ExitReason {
 export interface ServiceState {
   running: boolean;
   error: string;
+  /** Держит ли служба CPU (PARTIAL_WAKE_LOCK). */
+  wakelock?: boolean;
 }
 
 export interface AsoRuntimeNative {

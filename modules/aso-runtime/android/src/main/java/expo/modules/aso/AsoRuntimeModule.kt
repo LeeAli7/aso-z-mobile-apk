@@ -347,6 +347,7 @@ class AsoRuntimeModule : Module() {
             mapOf(
                 "running" to AsoRuntimeService.running,
                 "error" to (AsoRuntimeService.lastStartError ?: ""),
+                "wakelock" to AsoRuntimeService.wakeHeld,
             )
         }
 

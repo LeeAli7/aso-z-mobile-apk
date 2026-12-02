@@ -36,6 +36,14 @@ class AsoRuntimeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // START_STICKY поднимает службу заново в новом процессе, где JS уже нет
+        // (процесс убили). Показывать в этот момент «Агент активен» — врать:
+        // ход мёртв. Честно сообщаем и уходим, чтобы не висело уведомление.
+        if (intent == null) {
+            notifyInterrupted()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         createChannel()
         val notification = buildNotification()
         // startForeground НИКОГДА не должен ронять процесс: сервис нужен только
@@ -95,7 +103,9 @@ class AsoRuntimeService : Service() {
             // ровно в onDestroy, то есть когда последняя метка работы ушла.
             wl.acquire()
             wakeLock = wl
+            wakeHeld = true
         } catch (e: Exception) {
+            wakeHeld = false
             Log.w("AsoRuntimeService", "wakelock не взят: $e")
         }
     }
@@ -106,6 +116,34 @@ class AsoRuntimeService : Service() {
         } catch (_: Exception) {
         }
         wakeLock = null
+        wakeHeld = false
+    }
+
+    /** Процесс убили, а служба поднялась заново без JS: говорим правду. */
+    private fun notifyInterrupted() {
+        try {
+            val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26) {
+                mgr.createNotificationChannel(
+                    NotificationChannel("aso_result", "Результат работы", NotificationManager.IMPORTANCE_DEFAULT)
+                )
+            }
+            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+            val pi = PendingIntent.getActivity(
+                this, 1, launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val n = NotificationCompat.Builder(this, "aso_result")
+                .setContentTitle("Работа прервана системой")
+                .setContentText("Телефон остановил Aso в фоне. Откройте приложение — ход продолжится.")
+                .setSmallIcon(R.drawable.aso_notif)
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            mgr.notify(43, n)
+        } catch (e: Exception) {
+            Log.w("AsoRuntimeService", "уведомление о прерывании не показать: $e")
+        }
     }
 
     private fun createChannel() {
@@ -141,6 +179,9 @@ class AsoRuntimeService : Service() {
 
         /** Почему startForeground не удался в этой сборке (null — всё хорошо). */
         @Volatile var lastStartError: String? = null
+
+        /** Держим ли CPU (PARTIAL_WAKE_LOCK). Если нет — система усыпит JS. */
+        @Volatile var wakeHeld: Boolean = false
 
         private var wakeLock: PowerManager.WakeLock? = null
 

@@ -64,7 +64,8 @@ export function serviceLine(): string {
   const st = serviceState();
   const err = st?.error ? ` (${st.error})` : "";
   const what = st ? (st.running ? "работает" : "НЕ работает") : "нет метода";
-  return `служба: ${what}${err} · работ: ${busy.size}`;
+  const cpu = st && st.running ? (st.wakelock ? " · cpu держим" : " · cpu НЕ держим") : "";
+  return `служба: ${what}${err}${cpu} · работ: ${busy.size}`;
 }
 
 /** Поставить/снять метку работы. Ключ должен быть уникальным на каждый ход. */
