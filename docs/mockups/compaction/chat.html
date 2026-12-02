@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<style>
+@font-face{font-family:MiSans;src:url("fonts/MiSansLatin-Regular.otf");font-weight:400}
+@font-face{font-family:MiSans;src:url("fonts/MiSansLatin-Medium.otf");font-weight:500}
+@font-face{font-family:MiSans;src:url("fonts/MiSansLatin-Demibold.otf");font-weight:600}
+@font-face{font-family:GeistMono;src:url("fonts/GeistMono-Regular.ttf")}
+:root{--bg:#000;--surface:#141416;--surface2:#1c1c1f;--line:#1f1f22;
+--text:#fff;--dim:#8e8e93;--mute:#5f5f63}
+*{box-sizing:border-box;-webkit-font-smoothing:antialiased}
+body{margin:0;background:#0b0b0c;font-family:MiSans,system-ui;color:#fff;
+display:flex;gap:28px;padding:28px;align-items:flex-start}
+.panel{width:420px;background:var(--bg);border-radius:22px;overflow:hidden;display:flex;flex-direction:column;height:780px}
+.hd{padding:18px 18px 10px;display:flex;align-items:baseline;gap:10px}
+.hd .n{font-size:16px;font-weight:600;letter-spacing:-.2px}
+.hd .m{font-size:11.5px;color:var(--mute);font-family:GeistMono}
+.list{flex:1;padding:6px 16px 0;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.chip{align-self:center;border:1px solid var(--line);border-radius:999px;padding:6px 12px;
+font-size:12px;color:var(--dim);margin:2px 0 4px}
+.u{align-self:flex-end;background:#232326;border-radius:18px 18px 6px 18px;padding:10px 14px;
+font-size:14.5px;line-height:1.35;max-width:86%}
+.a{font-size:14.5px;line-height:1.45;color:#ededf0;max-width:96%}
+.a b{font-weight:600}
+.tool{font-family:GeistMono;font-size:11.5px;color:var(--mute);display:flex;gap:8px;align-items:center}
+.tool .ok{width:6px;height:6px;border-radius:3px;background:#3d3d42}
+.composer{height:64px;display:flex;align-items:center;gap:10px;padding:0 16px;border-top:1px solid var(--line)}
+.composer .f{flex:1;height:40px;border-radius:20px;background:var(--surface2)}
+.sheet{margin:0 14px 14px;background:var(--surface);border-radius:20px;padding:16px 16px 14px}
+.sh{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.sh b{font-size:15px;font-weight:600}
+.sh .x{color:var(--mute);font-size:14px}
+.sum{font-size:13.5px;line-height:1.5;color:#dcdce0;max-height:330px;overflow:hidden}
+.sum p{margin:0 0 8px}
+.sum .k{color:#fff;font-weight:600}
+.meta{font-family:GeistMono;font-size:11px;color:var(--mute);margin-top:10px}
+.lbl{font-family:GeistMono;font-size:10.5px;letter-spacing:.8px;color:var(--mute);
+text-transform:uppercase;margin:0 0 8px 4px}
+</style></head><body>
+
+<div>
+<div class="lbl">в чате</div>
+<div class="panel">
+  <div class="hd"><div class="n">Тетрис на телефоне</div><div class="m">deepseek-flash · окно 1M</div></div>
+  <div class="list">
+    <div class="chip">История сжата в сводку · 34 сообщ.</div>
+    <div class="u">Собери тетрис в одном html и положи в Download</div>
+    <div class="a">Файл <b>tetris_drag.html</b> на месте, 9,2 КБ. Свайпы по полю, счёт, пауза.</div>
+    <div class="tool"><span class="ok"></span>run_command · ls -l /sdcard/Download/tetris_drag.html</div>
+    <div class="u">Добавь сохранение рекорда</div>
+    <div class="a">Добавил <b>localStorage</b>, рекорд виден на экране старта.</div>
+  </div>
+  <div class="composer"><div class="f"></div></div>
+</div>
+</div>
+
+<div>
+<div class="lbl">тап по плашке</div>
+<div class="panel">
+  <div class="hd"><div class="n">Тетрис на телефоне</div><div class="m">deepseek-flash · окно 1M</div></div>
+  <div class="list" style="opacity:.35">
+    <div class="u">Собери тетрис в одном html и положи в Download</div>
+    <div class="a">Файл <b>tetris_drag.html</b> на месте, 9,2 КБ.</div>
+  </div>
+  <div class="sheet">
+    <div class="sh"><b>Сводка сжатой истории</b><span class="x">✕</span></div>
+    <div class="sum">
+      <p><span class="k">Задача.</span> Собрать тетрис одним HTML-файлом в /sdcard/Download, управление свайпами, счёт и пауза.</p>
+      <p><span class="k">Сделано.</span> /sdcard/Download/tetris_drag.html, 9,2 КБ: поле 10×20, свайпы, пауза, кнопка перезапуска.</p>
+      <p><span class="k">Проверено.</span> ls -l → файл на месте; открыт в браузере, поле рисуется.</p>
+      <p><span class="k">Осталось.</span> Сохранение рекорда, звук, уровни скорости.</p>
+      <p><span class="k">Не терять.</span> Файл уже создан — не создавать заново, править существующий.</p>
+    </div>
+    <div class="meta">сжато 34 сообщ. · 120K → 1,1K симв · 2 дек, 18:40</div>
+  </div>
+</div>
+</div>
+
+</body></html>
