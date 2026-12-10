@@ -85,6 +85,10 @@ export function DrawerLineArt({
   cronSessions = [],
   onSessionMenu,
   onPin,
+  mode = "drawer",
+  collapsed = false,
+  railWidth = 320,
+  onToggleCollapse,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -107,6 +111,12 @@ export function DrawerLineArt({
   onDelete: (id: string) => void;
   /** Сессии автозадач — отдельный раздел, не мешаются с ручными чатами. */
   cronSessions?: Session[];
+  /** "rail" — панель стоит на месте (планшет), без выезда и затемнения. */
+  mode?: "drawer" | "rail";
+  /** Только иконки (76 px), без подписей. */
+  collapsed?: boolean;
+  railWidth?: number;
+  onToggleCollapse?: () => void;
   /** Долгое нажатие по сессии — мини-окно действий. */
   onSessionMenu?: (s: Session, point?: { x: number; y: number }) => void;
   onPin?: (s: Session) => void;
@@ -195,33 +205,8 @@ export function DrawerLineArt({
     return () => clearTimeout(t);
   }, [visible]);
 
-  if (!visible && !leaving) return null;
-
-  return (
-    <View
-      pointerEvents={visible || leaving ? "auto" : "none"}
-      style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 90, elevation: 24 }}
-    >
-        <Animated.View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: theme.scrim, opacity: backdropOpacity.interpolate({ inputRange: [0, 1], outputRange: [0, theme.name === "dark" ? 0.72 : 0.28] }) }}>
-          <Pressable style={{ flex: 1 }} onPress={animateClose} accessibilityLabel="Закрыть" />
-        </Animated.View>
-        <Animated.View
-          pointerEvents={visible ? "auto" : "none"}
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            bottom: 0,
-            width: WIDTH,
-            backgroundColor: theme.bg,
-            borderRightWidth: 1,
-            borderRightColor: theme.border,
-            paddingTop: insets.top + 18,
-            paddingBottom: insets.bottom + 12,
-            transform: [{ translateX: slide }],
-          }}
-        >
-          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
+  const panelBody = (
+    <>
             {/* Главное действие — белая капсула. */}
             <Pressable
               onPress={onNewChat}
@@ -349,7 +334,115 @@ export function DrawerLineArt({
                 })}
               </View>
             ))}
-          </ScrollView>
+          </>
+  );
+
+  // ── Планшет: панель не выезжает, а стоит слева ─────────────────────
+  // Свёрнутая — ровно столбец иконок, как просили: ни подписей, ни капсулы.
+  if (mode === "rail") {
+    if (collapsed) {
+      return (
+        <View
+          style={{
+            width: 76,
+            backgroundColor: theme.bg,
+            borderRightWidth: 1,
+            borderRightColor: theme.border,
+            paddingTop: insets.top + 8,
+            paddingBottom: insets.bottom + 8,
+            alignItems: "center",
+          }}
+        >
+          <Pressable
+            onPress={onNewChat}
+            style={({ pressed }) => ({
+              width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center",
+              backgroundColor: pressed ? theme.surface2 : theme.surface,
+            })}
+            accessibilityLabel={t("newSession")}
+          >
+            <AppIcon name="plus" color={theme.text} size={20} />
+          </Pressable>
+
+          <View style={{ flex: 1, justifyContent: "center", gap: 4 }}>
+            {DEPTS.map((d) => (
+              <Pressable
+                key={d.key}
+                onPress={() => onNavigate(d.route)}
+                style={({ pressed }) => ({
+                  width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center",
+                  opacity: pressed ? 0.5 : 1,
+                })}
+                accessibilityLabel={d.title}
+              >
+                <AppIcon name={d.icon} color={theme.dim} size={21} />
+              </Pressable>
+            ))}
+          </View>
+
+          <Pressable
+            onPress={onToggleCollapse}
+            style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.5 : 1 })}
+            accessibilityLabel="Развернуть панель"
+          >
+            <AppIcon name="chevron-right" color={theme.text} size={18} />
+          </Pressable>
+        </View>
+      );
+    }
+
+    return (
+      <View
+        style={{
+          width: railWidth,
+          backgroundColor: theme.bg,
+          borderRightWidth: 1,
+          borderRightColor: theme.border,
+          paddingTop: insets.top + 6,
+          paddingBottom: insets.bottom + 6,
+        }}
+      >
+        {/* свернуть — та же стрелка, что «закрыть» в шторке */}
+        <Pressable
+          onPress={onToggleCollapse}
+          style={({ pressed }) => ({ height: 34, paddingHorizontal: 22, flexDirection: "row", alignItems: "center", gap: 8, opacity: pressed ? 0.5 : 1 })}
+          accessibilityLabel="Свернуть панель"
+        >
+          <AppIcon name="arrow-left" color={theme.mute} size={15} />
+          <Text style={{ color: theme.mute, fontSize: 12 }}>Свернуть</Text>
+        </Pressable>
+        <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
+          {panelBody}
+        </ScrollView>
+      </View>
+    );
+  }
+
+  return (
+    <View
+      pointerEvents={visible || leaving ? "auto" : "none"}
+      style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 90, elevation: 24 }}
+    >
+        <Animated.View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: theme.scrim, opacity: backdropOpacity.interpolate({ inputRange: [0, 1], outputRange: [0, theme.name === "dark" ? 0.72 : 0.28] }) }}>
+          <Pressable style={{ flex: 1 }} onPress={animateClose} accessibilityLabel="Закрыть" />
+        </Animated.View>
+        <Animated.View
+          pointerEvents={visible ? "auto" : "none"}
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            bottom: 0,
+            width: WIDTH,
+            backgroundColor: theme.bg,
+            borderRightWidth: 1,
+            borderRightColor: theme.border,
+            paddingTop: insets.top + 18,
+            paddingBottom: insets.bottom + 12,
+            transform: [{ translateX: slide }],
+          }}
+        >
+          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>{panelBody}</ScrollView>
         </Animated.View>
     </View>
   );

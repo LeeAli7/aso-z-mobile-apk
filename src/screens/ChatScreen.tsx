@@ -60,7 +60,6 @@ import { registerBg, unregisterBg } from "../core/background";
 import { claimDueJobs, setJobResult } from "../core/cron";
 import { runSelfReview } from "../core/selfImprove";
 import { DrawerLineArt } from "../components/DrawerLineArt";
-import { TabletRail } from "../components/TabletRail";
 import { ensureServiceIdle, ensureBatteryExemption, serviceDiagnostics, serviceLine, wake } from "../core/keepAlive";
 import { BgIndicator } from "../components/BgTasksSheet";
 import { BgTasksPopover, type PopoverTask } from "../components/BgTasksPopover";
@@ -350,6 +349,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // планшеты в портрете (TECNO PAD, iPad mini), где телефонная раскладка
   // оставляла пустые поля по бокам.
   const tablet = screenW >= 720;
+  const [railCollapsed, setRailCollapsed] = useState(true);
 
   // Кэш габаритов кнопки: measureInWindow — это round-trip в нативный слой,
   // из-за него окно открывалось на кадр-два позже касания. Меряем на layout.
@@ -2249,15 +2249,35 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   return (
     <View style={{ flex: 1, flexDirection: tablet ? "row" : "column", backgroundColor: theme.bg }}>
       {tablet ? (
-        <TabletRail
-          sessions={chatSessions}
-          activeId={active?.id ?? null}
-          streaming={liveSessions}
-          onSelect={openDrawerSession}
-          onNew={handleNewSession}
-          onNavigate={openDrawerRoute}
-          width={screenW}
+        <DrawerLineArt
+          mode="rail"
+          visible
+          collapsed={railCollapsed}
+          onToggleCollapse={() => setRailCollapsed((v) => !v)}
+          railWidth={Math.min(420, Math.round(screenW * 0.4))}
+          onClose={() => {}}
           theme={theme}
+          t={t}
+          models={allModels}
+          currentModelName={model?.modelName}
+          modelName={modelName}
+          onSelectModel={(m) => switchModel(m)}
+          onNewChat={handleNewSession}
+          onNavigate={openDrawerRoute}
+          sessions={chatSessions}
+          streaming={liveSessions}
+          cronSessions={cronSessions}
+          onSessionMenu={(s: Session, p?: { x: number; y: number }) => { setSessionMenuPoint(p ?? null); setSessionMenuTarget(s); }}
+          onPin={(s) => {
+            dispatch({ type: "UPDATE_SESSION", sessionId: s.id, patch: { pinned: !s.pinned } });
+            showToast("ok", s.pinned ? "Откреплено" : "Закреплено");
+          }}
+          activeId={active?.id ?? null}
+          onSelectSession={openDrawerSession}
+          search={search}
+          onSearchChange={setSearch}
+          onRename={renameSessionById}
+          onDelete={deleteSessionById}
         />
       ) : null}
       <View style={{ flex: 1 }}>

@@ -1,12 +1,12 @@
 /**
- * ProviderSetup — подключение провайдера за три шага, как в OpenCode.
+ * ProviderSetup — подключение провайдера как в OpenCode.
  *
- *   1. Список: готовые провайдеры + поиск + «Свой endpoint».
- *   2. Ключ: адрес уже вписан, нужен только ключ (у локальных — не нужен).
- *   3. Модели: забираем список у провайдера, отмечаем нужные, добавляем.
+ * Выбрал провайдера → ввёл только ключ → готово. Ни адреса, ни названия,
+ * ни поштучного добавления моделей: адрес и модели уже известны.
+ * Локальным (Ollama, LM Studio, vLLM) ключ не нужен вовсе.
  *
- * Раньше человек вбивал endpoint, потом вручную по одной добавлял модели —
- * отсюда и «мучительный ад». Здесь адрес и модели приходят сами.
+ * «Свой endpoint» — единственный путь, где спрашиваем адрес: для всего,
+ * чего нет в каталоге.
  */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
@@ -15,14 +15,10 @@ import { Button } from "../design-system/components/Button";
 import { Input } from "../design-system/components/Input";
 import { Sheet } from "../design-system/components/Sheet";
 import { showToast } from "../design-system/components/Toast";
+import { ProviderLogo } from "./ProviderLogo";
 import { useApp } from "../store/AppStore";
 import { fonts } from "../theme/tokens";
-import {
-  CatalogProvider,
-  FetchedModel,
-  findCatalog,
-  fetchProviderModels,
-} from "../core/providerCatalog";
+import { CatalogProvider, findCatalog, fetchProviderModels } from "../core/providerCatalog";
 import { addCustomModel, addCustomProvider } from "../core/providers";
 
 export function ProviderSetup({
@@ -43,8 +39,6 @@ export function ProviderSetup({
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [models, setModels] = useState<FetchedModel[] | null>(null);
-  const [picked, setPicked] = useState<Record<string, boolean>>({});
   const abort = useRef<AbortController | null>(null);
 
   const reset = () => {
@@ -55,8 +49,6 @@ export function ProviderSetup({
     setBaseUrl("");
     setApiKey("");
     setErr("");
-    setModels(null);
-    setPicked({});
     setBusy(false);
   };
 
@@ -69,8 +61,6 @@ export function ProviderSetup({
 
   const choose = (p: CatalogProvider | null) => {
     setErr("");
-    setModels(null);
-    setPicked({});
     if (!p) {
       setCustom(true);
       setPreset(null);
@@ -86,40 +76,51 @@ export function ProviderSetup({
     setApiKey("");
   };
 
-  /** Шаг 2 → 3: проверяем ключ и тянем модели. */
-  const connect = async () => {
-    if (!name.trim() || !baseUrl.trim()) return;
+  /** Забираем модели и сохраняем. Ошибка сети не должна ломать подключение. */
+  const save = async () => {
+    const providerName = (custom ? name : preset?.name ?? "").trim();
+    const url = (custom ? baseUrl : preset?.baseUrl ?? "").trim();
+    if (!providerName || !url) return;
     setBusy(true);
     setErr("");
     abort.current?.abort();
     abort.current = new AbortController();
+
+    let models: string[] = [];
+    let note = "";
     try {
-      const got = await fetchProviderModels(baseUrl.trim(), apiKey.trim() || undefined, abort.current.signal);
-      if (got.length === 0) {
-        setErr("Провайдер не отдал список моделей. Можно добавить их вручную после подключения.");
-        setModels([]);
-      } else {
-        setModels(got);
-        // отмечаем заготовки пресета; если их нет — первые 12
-        const pre = new Set((preset?.models ?? []).map((m) => m.toLowerCase()));
-        const next: Record<string, boolean> = {};
-        let taken = 0;
-        for (const m of got) {
-          const hit = pre.size
-            ? [...pre].some((p) => m.id.toLowerCase() === p || m.id.toLowerCase().includes(p))
-            : taken < 12;
-          next[m.id] = hit;
-          if (hit) taken++;
-        }
-        if (!pre.size) {
-          taken = 0;
-          for (const m of got) {
-            next[m.id] = taken < 12;
-            if (next[m.id]) taken++;
-          }
-        }
-        setPicked(next);
+      const got = await fetchProviderModels(url, apiKey.trim() || undefined, abort.current.signal);
+      if (got.length) {
+        const wants = (preset?.models ?? []).map((m) => m.toLowerCase());
+        const hit = wants.length
+          ? got.filter((m) => wants.some((w) => m.id.toLowerCase() === w || m.id.toLowerCase().includes(w)))
+          : [];
+        const take = (hit.length ? hit : got).slice(0, 24).map((m) => m.id);
+        models = take;
+        note = `${providerName}: ${take.length} моделей`;
       }
+    } catch (e: any) {
+      const fallback = preset?.models ?? [];
+      models = fallback;
+      note = fallback.length
+        ? `${providerName}: список не пришёл, добавил заготовки`
+        : `${providerName}: подключён, модели добавь вручную`;
+      if (custom) {
+        setErr(`Список моделей не пришёл: ${String(e?.message ?? e)}`);
+      }
+    }
+
+    try {
+      const p = await addCustomProvider({
+        name: providerName,
+        baseUrl: url,
+        apiKey: apiKey.trim() || null,
+        models: [],
+      });
+      for (const id of models) await addCustomModel(p.id, { name: id });
+      showToast("ok", note || `${providerName} подключён`);
+      onDone();
+      onClose();
     } catch (e: any) {
       setErr(String(e?.message ?? e));
     } finally {
@@ -127,38 +128,15 @@ export function ProviderSetup({
     }
   };
 
-  /** Шаг 3 → готово: сохраняем провайдера и выбранные модели. */
-  const save = async () => {
-    if (!name.trim() || !baseUrl.trim()) return;
-    setBusy(true);
-    try {
-      const p = await addCustomProvider({
-        name: name.trim(),
-        baseUrl: baseUrl.trim(),
-        apiKey: apiKey.trim() || null,
-        models: [],
-      });
-      const chosen = Object.entries(picked).filter(([, v]) => v).map(([k]) => k);
-      const toAdd = chosen.length ? chosen : (preset?.models ?? []);
-      for (const id of toAdd.slice(0, 60)) {
-        await addCustomModel(p.id, { name: id });
-      }
-      showToast("ok", toAdd.length ? `${name.trim()}: ${toAdd.length} моделей` : "Провайдер добавлен");
-      onDone();
-      onClose();
-    } catch (e: any) {
-      showToast("err", String(e?.message ?? e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const pickedCount = Object.values(picked).filter(Boolean).length;
+  const isLocal = !!preset?.local;
+  const canSave = custom
+    ? !!name.trim() && !!baseUrl.trim()
+    : isLocal || !!apiKey.trim();
 
   return (
-    <Sheet visible={visible} onClose={onClose} title={preset || custom ? name || "Провайдер" : "Подключить провайдера"} snapPoints={["92%"]}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
-        {/* ── Шаг 1: каталог ───────────────────────────────── */}
+    <Sheet visible={visible} onClose={onClose} title={preset || custom ? "" : "Подключить провайдера"} snapPoints={["92%"]}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 30 }}>
+        {/* ── Шаг 1: каталог с настоящими логотипами ─────────── */}
         {!preset && !custom ? (
           <>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: theme.surface2, borderRadius: 14, paddingHorizontal: 12, height: 44 }}>
@@ -178,19 +156,19 @@ export function ProviderSetup({
               ) : null}
             </View>
 
-            <Text style={{ color: theme.mute, fontSize: 9.5, fontFamily: fonts.mono, letterSpacing: 1, marginTop: 14, marginBottom: 6 }}>
+            <Text style={{ color: theme.mute, fontSize: 9.5, fontFamily: fonts.mono, letterSpacing: 1, marginTop: 14, marginBottom: 4 }}>
               ПРОВАЙДЕРЫ · {list.length}
             </Text>
 
             {list.map((p, i) => (
               <View key={p.id}>
-                {i > 0 ? <View style={{ height: 1, backgroundColor: theme.border, opacity: 0.5 }} /> : null}
+                {i > 0 ? <View style={{ height: 1, backgroundColor: theme.border, opacity: 0.45 }} /> : null}
                 <Pressable
                   onPress={() => choose(p)}
-                  style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 11, opacity: pressed ? 0.55 : 1 })}
+                  style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 13, paddingVertical: 11, opacity: pressed ? 0.55 : 1 })}
                 >
-                  <View style={{ width: 32, height: 32, borderRadius: 10, backgroundColor: theme.surface2, alignItems: "center", justifyContent: "center" }}>
-                    <Text style={{ color: theme.text, fontSize: 13, fontFamily: fonts.mono }}>{p.name.slice(0, 1)}</Text>
+                  <View style={{ width: 34, height: 34, borderRadius: 11, backgroundColor: theme.surface2, alignItems: "center", justifyContent: "center" }}>
+                    <ProviderLogo id={p.id} size={19} color={theme.text} />
                   </View>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -210,8 +188,8 @@ export function ProviderSetup({
               </View>
             ))}
 
-            <Pressable onPress={() => choose(null)} style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13, marginTop: 6, opacity: pressed ? 0.55 : 1 })}>
-              <View style={{ width: 32, height: 32, borderRadius: 10, borderWidth: 1, borderColor: theme.border, alignItems: "center", justifyContent: "center" }}>
+            <Pressable onPress={() => choose(null)} style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 13, paddingVertical: 13, marginTop: 6, opacity: pressed ? 0.55 : 1 })}>
+              <View style={{ width: 34, height: 34, borderRadius: 11, borderWidth: 1, borderColor: theme.border, alignItems: "center", justifyContent: "center" }}>
                 <AppIcon name="plus" size={16} color={theme.dim} />
               </View>
               <View style={{ flex: 1 }}>
@@ -224,104 +202,91 @@ export function ProviderSetup({
           </>
         ) : null}
 
-        {/* ── Шаг 2: ключ и адрес ──────────────────────────── */}
-        {(preset || custom) && models === null ? (
+        {/* ── Шаг 2а: пресет — только ключ ───────────────────── */}
+        {preset ? (
           <>
-            <Pressable onPress={reset} style={{ flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 10 }}>
+            <Pressable onPress={reset} style={{ flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 12 }}>
+              <AppIcon name="arrow-left" size={14} color={theme.mute} />
+              <Text style={{ color: theme.mute, fontSize: 11.5 }}>Все провайдеры</Text>
+            </Pressable>
+
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 13, marginBottom: 18 }}>
+              <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: theme.surface2, alignItems: "center", justifyContent: "center" }}>
+                <ProviderLogo id={preset.id} size={26} color={theme.text} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: theme.text, fontSize: 16 }}>{preset.name}</Text>
+                <Text numberOfLines={1} style={{ color: theme.mute, fontSize: 10, fontFamily: fonts.mono, marginTop: 2 }}>
+                  {preset.baseUrl.replace(/^https?:\/\//, "")}
+                </Text>
+              </View>
+            </View>
+
+            {isLocal ? (
+              <Text style={{ color: theme.dim, fontSize: 12.5, lineHeight: 18 }}>
+                Ключ не нужен. Запусти сервер на этом устройстве или укажи его IP — модели подтянутся сами.
+              </Text>
+            ) : (
+              <>
+                <Text style={{ color: theme.mute, fontSize: 9.5, fontFamily: fonts.mono, letterSpacing: 1, marginBottom: 6 }}>
+                  API КЛЮЧ
+                </Text>
+                <Input
+                  value={apiKey}
+                  onChangeText={setApiKey}
+                  placeholder="sk-…"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                {preset.keyUrl ? (
+                  <Pressable onPress={() => Linking.openURL(preset.keyUrl!).catch(() => {})} style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 10 }}>
+                    <AppIcon name="link" size={12} color={theme.accentHi} />
+                    <Text style={{ color: theme.accentHi, fontSize: 12 }}>Взять ключ у {preset.name}</Text>
+                  </Pressable>
+                ) : null}
+              </>
+            )}
+
+            {err ? <Text style={{ color: theme.danger, fontSize: 11.5, marginTop: 12, lineHeight: 16 }}>{err}</Text> : null}
+
+            <Button
+              title={busy ? "Подключаю…" : "Подключить"}
+              onPress={save}
+              disabled={busy || !canSave}
+              fullWidth
+              style={{ marginTop: 20 }}
+            />
+            {busy ? <ActivityIndicator color={theme.mute} style={{ marginTop: 10 }} /> : null}
+          </>
+        ) : null}
+
+        {/* ── Шаг 2б: свой endpoint — адрес и ключ ──────────── */}
+        {custom ? (
+          <>
+            <Pressable onPress={reset} style={{ flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 12 }}>
               <AppIcon name="arrow-left" size={14} color={theme.mute} />
               <Text style={{ color: theme.mute, fontSize: 11.5 }}>Все провайдеры</Text>
             </Pressable>
 
             <Text style={{ color: theme.mute, fontSize: 9.5, fontFamily: fonts.mono, letterSpacing: 1, marginBottom: 6 }}>НАЗВАНИЕ</Text>
-            <Input value={name} onChangeText={setName} placeholder="Например, OpenRouter" />
+            <Input value={name} onChangeText={setName} placeholder="Например, свой сервер" />
 
             <Text style={{ color: theme.mute, fontSize: 9.5, fontFamily: fonts.mono, letterSpacing: 1, marginTop: 14, marginBottom: 6 }}>АДРЕС ЧАТА</Text>
             <Input value={baseUrl} onChangeText={setBaseUrl} placeholder="https://…/v1/chat/completions" autoCapitalize="none" />
 
-            <Text style={{ color: theme.mute, fontSize: 9.5, fontFamily: fonts.mono, letterSpacing: 1, marginTop: 14, marginBottom: 6 }}>
-              КЛЮЧ{preset?.local ? " · НЕ НУЖЕН" : ""}
-            </Text>
-            <Input value={apiKey} onChangeText={setApiKey} placeholder={preset?.local ? "локальный сервер" : "sk-…"} autoCapitalize="none" secureTextEntry={false} />
+            <Text style={{ color: theme.mute, fontSize: 9.5, fontFamily: fonts.mono, letterSpacing: 1, marginTop: 14, marginBottom: 6 }}>КЛЮЧ · ЕСЛИ НУЖЕН</Text>
+            <Input value={apiKey} onChangeText={setApiKey} placeholder="sk-…" autoCapitalize="none" />
 
-            {preset?.keyUrl ? (
-              <Pressable onPress={() => Linking.openURL(preset.keyUrl!).catch(() => {})} style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 8 }}>
-                <AppIcon name="link" size={12} color={theme.accentHi} />
-                <Text style={{ color: theme.accentHi, fontSize: 11.5 }}>Взять ключ у {preset.name}</Text>
-              </Pressable>
-            ) : null}
-
-            {err ? (
-              <Text style={{ color: theme.danger, fontSize: 11.5, marginTop: 12, lineHeight: 16 }}>{err}</Text>
-            ) : null}
-
-            <Button title={busy ? "Проверяю…" : "Подключить"} onPress={connect} disabled={busy || !name.trim() || !baseUrl.trim()} fullWidth style={{ marginTop: 18 }} />
-            {busy ? <ActivityIndicator color={theme.mute} style={{ marginTop: 10 }} /> : null}
-          </>
-        ) : null}
-
-        {/* ── Шаг 3: модели ────────────────────────────────── */}
-        {(preset || custom) && models !== null ? (
-          <>
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-              <Text style={{ color: theme.mute, fontSize: 9.5, fontFamily: fonts.mono, letterSpacing: 1 }}>
-                МОДЕЛИ · ВЫБРАНО {pickedCount}
-              </Text>
-              <Pressable
-                onPress={() => {
-                  const all = pickedCount !== models.length;
-                  const next: Record<string, boolean> = {};
-                  for (const m of models) next[m.id] = all;
-                  setPicked(next);
-                }}
-                hitSlop={8}
-              >
-                <Text style={{ color: theme.accentHi, fontSize: 11.5 }}>{pickedCount === models.length ? "Снять все" : "Выбрать все"}</Text>
-              </Pressable>
-            </View>
-
-            {models.length === 0 ? (
-              <Text style={{ color: theme.dim, fontSize: 12, lineHeight: 18 }}>
-                Список не пришёл. Подключись — потом добавь модели вручную в карточке провайдера.
-              </Text>
-            ) : (
-              models.map((m) => {
-                const on = !!picked[m.id];
-                return (
-                  <Pressable
-                    key={m.id}
-                    onPress={() => setPicked((prev) => ({ ...prev, [m.id]: !prev[m.id] }))}
-                    style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 7, opacity: pressed ? 0.6 : 1 })}
-                  >
-                    <View
-                      style={{
-                        width: 20, height: 20, borderRadius: 6,
-                        borderWidth: 1, borderColor: on ? theme.text : theme.border,
-                        backgroundColor: on ? theme.text : "transparent",
-                        alignItems: "center", justifyContent: "center",
-                      }}
-                    >
-                      {on ? <AppIcon name="check" size={12} color={theme.bg} /> : null}
-                    </View>
-                    <Text numberOfLines={1} style={{ color: theme.text, fontSize: 13, fontFamily: fonts.mono, flex: 1 }}>
-                      {m.id}
-                    </Text>
-                  </Pressable>
-                );
-              })
-            )}
-
-            {err ? <Text style={{ color: theme.danger, fontSize: 11.5, marginTop: 10 }}>{err}</Text> : null}
+            {err ? <Text style={{ color: theme.danger, fontSize: 11.5, marginTop: 12, lineHeight: 16 }}>{err}</Text> : null}
 
             <Button
-              title={busy ? "Сохраняю…" : pickedCount ? `Добавить ${pickedCount}` : "Добавить без моделей"}
+              title={busy ? "Подключаю…" : "Подключить"}
               onPress={save}
-              disabled={busy}
+              disabled={busy || !canSave}
               fullWidth
-              style={{ marginTop: 18 }}
+              style={{ marginTop: 20 }}
             />
-            <Pressable onPress={() => setModels(null)} style={{ marginTop: 10, alignSelf: "center" }}>
-              <Text style={{ color: theme.mute, fontSize: 11.5 }}>Назад к ключу</Text>
-            </Pressable>
+            {busy ? <ActivityIndicator color={theme.mute} style={{ marginTop: 10 }} /> : null}
           </>
         ) : null}
       </ScrollView>

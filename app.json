@@ -3,7 +3,7 @@
     "name": "Aso-z",
     "slug": "aso-z-mobile",
     "version": "2.8.1",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "splash": {
@@ -21,6 +21,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "package": "app.aso.zmobile",
+      "resizeableActivity": true,
       "predictiveBackGestureEnabled": false,
       "usesCleartextTraffic": true,
       "versionCode": 2080100
