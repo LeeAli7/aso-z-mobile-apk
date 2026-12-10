@@ -493,7 +493,7 @@ class AsoRuntimeModule : Module() {
      * звёздочки, решётки и обратные кавычки.
      */
     private fun mdRich(src: String?): CharSequence {
-        val text = String(src ?: "").replace("\r\n", "\n")
+        val text = (src ?: "").replace("\r\n", "\n")
         if (text.isBlank()) return text
         val out = StringBuilder(text.length)
         val ranges = ArrayList<IntArray>()
