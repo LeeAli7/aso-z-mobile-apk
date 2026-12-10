@@ -18,6 +18,7 @@ import { Input } from "../design-system/components/Input";
 import { Sheet } from "../design-system/components/Sheet";
 import { showToast } from "../design-system/components/Toast";
 import { DeptRow, DeptDivider, DeptDef } from "../components/Dept";
+import { ProviderSetup } from "../components/ProviderSetup";
 import {
   CustomProvider,
   CustomModel,
@@ -42,6 +43,7 @@ export function ProvidersScreen({ navigation }: { navigation: any }) {
   const [customs, setCustoms] = useState<CustomProvider[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null); // раскрытый провайдер
   const [providerForm, setProviderForm] = useState(false);
+  const [setup, setSetup] = useState(false);
   const [editProvider, setEditProvider] = useState<CustomProvider | null>(null);
   const [modelForm, setModelForm] = useState<{ provider: CustomProvider; model?: CustomModel } | null>(null);
 
@@ -244,9 +246,12 @@ export function ProvidersScreen({ navigation }: { navigation: any }) {
 
       {dept === "myproviders" && (
         <View style={{ position: "absolute", bottom: insets.bottom + 16, left: 16, right: 16 }}>
-          <Button title="＋ Добавить провайдера" onPress={() => { setEditProvider(null); setProviderForm(true); }} fullWidth />
+          <Button title="＋ Подключить провайдера" onPress={() => setSetup(true)} fullWidth />
         </View>
       )}
+
+      {/* каталог провайдеров: адрес и модели приходят из пресета */}
+      <ProviderSetup visible={setup} onClose={() => setSetup(false)} onDone={refresh} />
 
       {/* форма провайдера (добавить/редактировать) */}
       <ProviderForm

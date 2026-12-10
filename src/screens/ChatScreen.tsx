@@ -60,6 +60,7 @@ import { registerBg, unregisterBg } from "../core/background";
 import { claimDueJobs, setJobResult } from "../core/cron";
 import { runSelfReview } from "../core/selfImprove";
 import { DrawerLineArt } from "../components/DrawerLineArt";
+import { TabletRail } from "../components/TabletRail";
 import { ensureServiceIdle, ensureBatteryExemption, serviceDiagnostics, serviceLine, wake } from "../core/keepAlive";
 import { BgIndicator } from "../components/BgTasksSheet";
 import { BgTasksPopover, type PopoverTask } from "../components/BgTasksPopover";
@@ -345,6 +346,10 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const bgProg = useSharedValue(0);
   const chipStyle = useAnimatedStyle(() => ({ opacity: 1 - bgProg.value }));
   const { width: screenW, height: screenH } = useWindowDimensions();
+  // Планшет: панель слева постоянная, чат справа. Порог 720 — уже сложенные
+  // планшеты в портрете (TECNO PAD, iPad mini), где телефонная раскладка
+  // оставляла пустые поля по бокам.
+  const tablet = screenW >= 720;
 
   // Кэш габаритов кнопки: measureInWindow — это round-trip в нативный слой,
   // из-за него окно открывалось на кадр-два позже касания. Меряем на layout.
@@ -2242,7 +2247,20 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     return groups;
   }, [active?.messages]);
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+    <View style={{ flex: 1, flexDirection: tablet ? "row" : "column", backgroundColor: theme.bg }}>
+      {tablet ? (
+        <TabletRail
+          sessions={chatSessions}
+          activeId={active?.id ?? null}
+          streaming={liveSessions}
+          onSelect={openDrawerSession}
+          onNew={handleNewSession}
+          onNavigate={openDrawerRoute}
+          width={screenW}
+          theme={theme}
+        />
+      ) : null}
+      <View style={{ flex: 1 }}>
       {/* шапка-минимум (вариант B): бургер + название + новый чат.
           Модель/конфиг/сессии живут в боковой панели. */}
       <View
@@ -2267,6 +2285,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             paddingHorizontal: 12, paddingTop: insets.top + 4, paddingBottom: 2,
           }}
         >
+          {/* На планшете панель и так слева — бургер не нужен, он бы открывал
+              вторую панель поверх первой. */}
+          {tablet ? null : (
           <Pressable
             onPressIn={() => setDrawerOpen(true)}
             hitSlop={6}
@@ -2279,6 +2300,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           >
             <AppIcon name="menu" size={19} strokeWidth={2.2} color={theme.text} />
           </Pressable>
+          )}
           <View pointerEvents="box-none" style={{ flex: 1 }} />
           <Reanimated.View ref={chipRef as any} collapsable={false} onLayout={measureChip} style={chipStyle}>
             <BgIndicator theme={theme} count={bgCount} onPress={openBg} />
@@ -3201,6 +3223,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           </>
         )}
       </Sheet>
+      </View>
     </View>
   );
 }
