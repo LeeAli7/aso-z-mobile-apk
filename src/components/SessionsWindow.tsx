@@ -32,7 +32,7 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
   };
 
   return (
-    <View style={{ flex: 1, paddingTop: insets.top > 0 ? 6 : 10 }}>
+    <View style={{ flex: 1, paddingTop: insets.top > 0 ? Math.max(6, insets.top - 8) : 10 }}>
       <View style={{ height: 54, flexDirection: "row", alignItems: "center", paddingLeft: 18, paddingRight: 12 }}>
         <Text style={{ flex: 1, color: theme.text, fontSize: 15, fontWeight: "600" }}>{t("sessions")}</Text>
         <Pressable
