@@ -1,14 +1,12 @@
 /**
- * SidePanel — боковая панель планшета. Живёт ВНЕ навигатора: чат и остальные
- * экраны открываются в окне справа, а панель остаётся на месте всегда.
+ * SidePanel — постоянная боковая панель планшета. Не открывается и не
+ * закрывается: открывать нечего, окно чата всегда рядом с ней. Поэтому нет
+ * ни анимации ширины, ни перестройки текста.
  *
- * Геометрия фиксирована: иконки стоят в колонке 16…60 и не двигаются ни при
- * раскрытии, ни при сворачивании — меняется только ширина (обрезка) и
- * прозрачность подписей. Шириной управляет Shell (жест по ручке окна).
+ * Одна сетка: иконки в колонке 16…56, подписи рядом.
  */
 import React, { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import Animated, { SharedValue, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon } from "../design-system/components/AppIcon";
 import { useApp } from "../store/AppStore";
@@ -23,23 +21,7 @@ const NAV = [
   { key: "Настройки", icon: "settings", route: "Settings" },
 ] as const;
 
-export function SidePanel({
-  w,
-  progress,
-  collapsed,
-  current,
-  onToggle,
-  onNavigate,
-}: {
-  /** ширина панели в пикселях — общая с окном чата */
-  w: SharedValue<number>;
-  /** 0 — свёрнута, 1 — раскрыта */
-  progress: SharedValue<number>;
-  collapsed: boolean;
-  current: string;
-  onToggle: () => void;
-  onNavigate: (route: string) => void;
-}) {
+export function SidePanel({ current, onNavigate }: { current: string; onNavigate: (route: string) => void }) {
   const { theme, state, t, newSession, setActive } = useApp();
   const insets = useSafeAreaInsets();
   const [search, setSearch] = useState("");
@@ -56,16 +38,12 @@ export function SidePanel({
   const chats = list.filter((s) => !s.cron);
   const crons = list.filter((s) => !!s.cron);
 
-  const pillW = useAnimatedStyle(() => ({ width: Math.max(44, w.value - 32) }));
-  const label = useAnimatedStyle(() => ({ opacity: progress.value }));
-  const chev = useAnimatedStyle(() => ({ transform: [{ rotate: `${progress.value * 180}deg` }] }));
-
   const row = (icon: any, title: string, onPress: () => void, active = false) => (
     <Pressable
       key={title}
       onPress={onPress}
       style={({ pressed }) => ({
-        height: 48,
+        height: 46,
         paddingHorizontal: 16,
         flexDirection: "row",
         alignItems: "center",
@@ -73,41 +51,20 @@ export function SidePanel({
       })}
       accessibilityLabel={title}
     >
-      <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-        <AppIcon name={icon} color={active ? theme.text : theme.dim} size={21} />
+      <View style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}>
+        <AppIcon name={icon} color={active ? theme.text : theme.dim} size={20} />
       </View>
-      <Animated.View style={label}>
-        <Text
-          numberOfLines={1}
-          style={{ color: active ? theme.text : theme.dim, fontSize: 15, marginLeft: 8, fontWeight: active ? "600" : "400" }}
-        >
-          {title}
-        </Text>
-      </Animated.View>
+      <Text
+        numberOfLines={1}
+        style={{ color: active ? theme.text : theme.dim, fontSize: 14.5, marginLeft: 8, fontWeight: active ? "600" : "400" }}
+      >
+        {title}
+      </Text>
     </Pressable>
   );
 
   return (
-    <View style={{ flex: 1, paddingTop: insets.top + 10 }}>
-      {/* одна кнопка на всё: и раскрывает, и сворачивает */}
-      <Pressable
-        onPress={onToggle}
-        style={({ pressed }) => ({
-          width: 44,
-          height: 44,
-          marginLeft: 16,
-          alignItems: "center",
-          justifyContent: "center",
-          opacity: pressed ? 0.5 : 1,
-        })}
-        accessibilityLabel={collapsed ? "Развернуть панель" : "Свернуть панель"}
-      >
-        <Animated.View style={chev}>
-          <AppIcon name="chevron-right" color={theme.text} size={19} />
-        </Animated.View>
-      </Pressable>
-
-      {/* белая капсула: растёт вправо, плюс стоит на месте */}
+    <View style={{ flex: 1, paddingTop: insets.top + 12 }}>
       <Pressable
         onPress={() => {
           const id = newSession();
@@ -115,39 +72,38 @@ export function SidePanel({
           onNavigate("Main");
         }}
         accessibilityLabel={t("newSession")}
-        style={({ pressed }) => ({ marginTop: 14, marginLeft: 16, opacity: pressed ? 0.9 : 1 })}
+        style={({ pressed }) => ({
+          marginHorizontal: 16,
+          height: 44,
+          borderRadius: 22,
+          backgroundColor: theme.text,
+          flexDirection: "row",
+          alignItems: "center",
+          opacity: pressed ? 0.9 : 1,
+        })}
       >
-        <Animated.View
-          style={[
-            pillW,
-            { height: 44, borderRadius: 22, backgroundColor: theme.text, flexDirection: "row", alignItems: "center" },
-          ]}
-        >
-          <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-            <AppIcon name="plus" color={theme.bg} size={20} strokeWidth={2.2} />
-          </View>
-          <Animated.View style={label}>
-            <Text numberOfLines={1} style={{ color: theme.bg, fontSize: 15, fontWeight: "600", marginLeft: 2 }}>
-              {t("newSession")}
-            </Text>
-          </Animated.View>
-        </Animated.View>
+        <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+          <AppIcon name="plus" color={theme.bg} size={19} strokeWidth={2.2} />
+        </View>
+        <Text numberOfLines={1} style={{ color: theme.bg, fontSize: 14.5, fontWeight: "600" }}>
+          {t("newSession")}
+        </Text>
       </Pressable>
 
-      <View style={{ marginTop: 14 }}>
+      <View style={{ marginTop: 10 }}>
         {NAV.map((n) => row(n.icon, n.key, () => onNavigate(n.route), current === n.route))}
       </View>
 
-      <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 10, marginLeft: 16 }} />
+      <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 10, marginHorizontal: 16 }} />
 
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 26, paddingRight: 14, height: 38 }}>
-        <AppIcon name="search" color={theme.dim} size={18} />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 9, paddingLeft: 26, paddingRight: 14, height: 36 }}>
+        <AppIcon name="search" color={theme.dim} size={17} />
         <TextInput
           value={search}
           onChangeText={setSearch}
-          placeholder="Поиск"
-          placeholderTextColor={theme.dim}
-          style={{ flex: 1, fontSize: 14.5, color: theme.text, paddingVertical: 2 }}
+          placeholder="Поиск по чатам"
+          placeholderTextColor={theme.mute}
+          style={{ flex: 1, fontSize: 14, color: theme.text, paddingVertical: 2 }}
         />
       </View>
 
@@ -166,9 +122,9 @@ export function SidePanel({
               <Text
                 style={{
                   color: theme.mute,
-                  fontSize: 11,
+                  fontSize: 10.5,
                   fontWeight: "600",
-                  letterSpacing: 0.8,
+                  letterSpacing: 0.9,
                   textTransform: "uppercase",
                   paddingHorizontal: 20,
                   paddingTop: 12,
@@ -203,7 +159,7 @@ export function SidePanel({
                   {live && <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: theme.text }} />}
                   <Text
                     numberOfLines={1}
-                    style={{ flex: 1, color: on ? theme.text : theme.dim, fontSize: 14.5, fontWeight: on ? "600" : "400" }}
+                    style={{ flex: 1, color: on ? theme.text : theme.dim, fontSize: 14, fontWeight: on ? "600" : "400" }}
                   >
                     {s.name}
                   </Text>

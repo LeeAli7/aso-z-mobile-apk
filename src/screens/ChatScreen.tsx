@@ -48,6 +48,7 @@ import { readSessionCost } from "../core/usage";
 import { ApertureSpin } from "../design-system/components/ApertureMark";
 
 import { useApp, genId, Msg, Session } from "../store/AppStore";
+import { computeWindows } from "../layout/windows";
 import { trace, traceErr } from "../core/trace";
 import { clearTurnNotifications, ensureNotifyPermission, notifyTurnDone, notifyTurnFailed } from "../core/agentNotify";
 import { ModelInfo, streamChat, streamAgentChat, ChatMessage, ChatPart, AgentToolCall } from "../core/gateway";
@@ -59,7 +60,6 @@ import { getToolDefs, getToolDefsGated } from "../core/tools";
 import { registerBg, unregisterBg } from "../core/background";
 import { claimDueJobs, setJobResult } from "../core/cron";
 import { runSelfReview } from "../core/selfImprove";
-import { DrawerLineArt } from "../components/DrawerLineArt";
 import { ensureServiceIdle, ensureBatteryExemption, serviceDiagnostics, serviceLine, wake } from "../core/keepAlive";
 import { BgIndicator } from "../components/BgTasksSheet";
 import { BgTasksPopover, type PopoverTask } from "../components/BgTasksPopover";
@@ -161,10 +161,6 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const insets = useSafeAreaInsets();
 
   const [text, setText] = useState("");
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  // Телефон: панель — задний план, окно чата уезжает вправо и открывает её.
-  const drawerShift = useRef(new Animated.Value(0)).current;
-  const [search, setSearch] = useState("");
   // Стриминг — per-session: каждая сессия отвечает независимо, переключение
   // на другую сессию не блокирует и не рвёт текущий ответ.
   const [streamingSessions, setStreamingSessions] = useState<Record<string, boolean>>({});
@@ -242,6 +238,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const [msgMenuAt, setMsgMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [renameTarget, setRenameTarget] = useState<Session | null>(null);
   // мини-окно действий с сессией (долгое нажатие в панели)
+  // TODO: контекстное меню сессии (pin/rename/delete) теперь нужно вызывать из
+  // окна сессий в оболочке — само меню живёт здесь, в ChatScreen.
   const [sessionMenuTarget, setSessionMenuTarget] = useState<Session | null>(null);
   // точка нажатия (pageX/pageY) — мини-меню сессии выезжает РЯДОМ С ПАЛЬЦЕМ,
   // а не шторкой снизу
@@ -352,39 +350,15 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // оставляла пустые поля по бокам.
   const tablet = screenW >= 720;
 
-  useEffect(() => {
-    Animated.timing(drawerShift, {
-      toValue: !tablet && drawerOpen ? 320 : 0,
-      duration: 300,
-      easing: Easing.bezier(0.22, 0.68, 0.2, 1),
-      useNativeDriver: true,
-    }).start();
-  }, [drawerOpen, tablet]);
-  const [railCollapsed, setRailCollapsed] = useState(true);
   // Фактическая ширина чата: на планшете это окно минус панель. Раньше пузыри
   // считались от ширины экрана и уезжали под панель — текст обрезался справа.
   // Считаем из двух состояний, а не из onLayout: иначе каждые 16 мс раскрытия
   // приходил новый layout и весь чат перестраивался — текст дрожал.
-  // Ширина окна, в котором живёт чат. Меряем onLayout-ом с задержкой:
-  // при перетаскивании ручки панели layout приходит каждые 16 мс, и без
-  // паузы весь список сообщений пересобирался — текст дёргался.
-  const [chatW, setChatW] = useState(Math.round(screenW));
-  const chatWTimer = useRef<any>(null);
-  const onChatLayout = useCallback((e: any) => {
-    const w = Math.round(e.nativeEvent.layout.width);
-    if (chatWTimer.current) clearTimeout(chatWTimer.current);
-    chatWTimer.current = setTimeout(() => {
-      setChatW((prev) => {
-        if (Math.abs(prev - w) <= 1) return prev;
-        // окно открытого выбора модели привязано к ширине — закрываем его,
-        // иначе оно прыгает вслед за анимацией панели
-        setModelPickerOpen(false);
-        setAttachOpen(false);
-        setBgOpen(false);
-        return w;
-      });
-    }, 120);
-  }, []);
+  // Ширина текста постоянна и не зависит от окна сессий: она считается один
+  // раз из ширины экрана (computeWindows) и совпадает с шириной самого окна.
+  // Поэтому выезд сессий ничего не пересобирает — едет только окно, а кнопка
+  // модели и пузыри остаются на своих местах.
+  const chatW = computeWindows(screenW).columnW;
 
   // Кэш габаритов кнопки: measureInWindow — это round-trip в нативный слой,
   // из-за него окно открывалось на кадр-два позже касания. Меряем на layout.
@@ -819,15 +793,6 @@ export function ChatScreen({ navigation }: { navigation: any }) {
 
   const active = state.sessions.find((s) => s.id === state.activeSessionId) ?? null;
   const allModels = [...state.models, ...state.customModels];
-  // что показать «работает» в списке сессий: реестр стримов + флаг у сообщения
-  const liveSessions = useMemo(() => {
-    const o: Record<string, boolean> = { ...streamingSessions };
-    for (const s of state.sessions) {
-      const last = s.messages[s.messages.length - 1] as any;
-      if (last?.streaming) o[s.id] = true;
-    }
-    return o;
-  }, [state.sessions, streamingSessions]);
   const model = allModels.find((m) => m.modelName === active?.modelId) ?? allModels[0];
   // У сессии нет модели (новый чат, старая запись) — привязываем первую
   // доступную и СОХРАНЯЕМ. Иначе после перезапуска модель «выбрана» только
@@ -2024,28 +1989,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const handleNewSession = useCallback(() => {
     const id = newSession();
     setActive(id);
-    setDrawerOpen(false);
     setText("");
   }, [newSession, setActive]);
-
-  const openDrawerSession = useCallback((sid: string) => {
-    setDrawerOpen(false);
-    setText("");
-    if (sid === active?.id) return;
-    // Ответ на тап — в этом же кадре: знак уже на экране. Сама смена сессии
-    // (рендер сотен сообщений) уходит на следующий кадр и идёт ПОД лоадером.
-    switchInstant.current = true;
-    setSwitchOn(true);
-    switchFade.setValue(1);
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => setActive(sid));
-    });
-  }, [setActive, active?.id, switchFade]);
-
-  const openDrawerRoute = useCallback((route: string) => {
-    setDrawerOpen(false);
-    navigation.navigate(route);
-  }, [navigation]);
 
   const deleteSessionById = useCallback(
     (sid: string) => {
@@ -2211,17 +2156,6 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     setRenameTarget(null);
   }, [renameTarget, renameValue, dispatch]);
 
-  const sessionList = [...state.sessions]
-    .sort((a, b) => {
-      // закреплённые — всегда сверху, дальше по времени изменения
-      if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
-      return b.updatedAt - a.updatedAt;
-    })
-    .filter((s) => !search.trim() || s.name.toLowerCase().includes(search.trim().toLowerCase()));
-  // Сессии кронов живут отдельным разделом: они не смешиваются с ручными чатами.
-  const chatSessions = sessionList.filter((s) => !s.cron);
-  const cronSessions = sessionList.filter((s) => !!s.cron);
-
   // Цепочки: подряд идущие assistant-сообщения, начатые думалкой/командой —
   // накапливаются в ОДНОМ стеклянном блоке (как в QIWI). Финальный ответ агента
   // (последнее сообщение цепочки с content) выносится ИЗ капсулы и рендерится
@@ -2283,22 +2217,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   }, [active?.messages]);
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <Animated.View
-        style={{
-          flex: 1,
-          overflow: "hidden",
-          zIndex: 20,
-          elevation: 20,
-          backgroundColor: theme.bg,
-          borderRadius: drawerOpen && !tablet ? 22 : 0,
-          transform: [{ translateX: drawerShift }],
-        }}
-        onLayout={onChatLayout}
-      >
-      {/* панель больше не затемняет экран: тап по уехавшему окну закрывает её */}
-      {drawerOpen && !tablet ? (
-        <Pressable style={{ ...StyleSheet.absoluteFill, zIndex: 40 }} onPress={() => setDrawerOpen(false)} />
-      ) : null}
+      <View style={[{ flex: 1 }, { width: chatW, alignSelf: "center" }]}>
       {/* шапка-минимум (вариант B): бургер + название + новый чат.
           Модель/конфиг/сессии живут в боковой панели. */}
       <View
@@ -2323,22 +2242,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             paddingHorizontal: 12, paddingTop: insets.top + 4, paddingBottom: 2,
           }}
         >
-          {/* На планшете панель и так слева — бургер не нужен, он бы открывал
-              вторую панель поверх первой. */}
-          {tablet ? null : (
-          <Pressable
-            onPressIn={() => setDrawerOpen(true)}
-            hitSlop={6}
-            accessibilityLabel={t("sessions")}
-            style={({ pressed }) => ({
-              width: 40, height: 40, borderRadius: 20,
-              backgroundColor: pressed ? theme.surface2 : theme.surface,
-              alignItems: "center", justifyContent: "center",
-            })}
-          >
-            <AppIcon name="menu" size={19} strokeWidth={2.2} color={theme.text} />
-          </Pressable>
-          )}
+          {/* Сессии теперь отдельным окном — бургер не нужен. */}
           <View pointerEvents="box-none" style={{ flex: 1 }} />
           <Reanimated.View ref={chipRef as any} collapsable={false} onLayout={measureChip} style={chipStyle}>
             <BgIndicator theme={theme} count={bgCount} onPress={openBg} />
@@ -2940,33 +2844,6 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         </View>
       </KeyboardAvoidingView>
 
-      {/* Боковое меню: перо, отделы, поиск и сессии. */}
-      <DrawerLineArt
-        visible={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        theme={theme}
-        t={t}
-        models={allModels}
-        currentModelName={model?.modelName}
-        modelName={modelName}
-        onSelectModel={(m) => { switchModel(m); setDrawerOpen(false); }}
-        onNewChat={handleNewSession}
-        onNavigate={openDrawerRoute}
-        sessions={chatSessions}
-        streaming={liveSessions}
-        cronSessions={cronSessions}
-        onSessionMenu={(s: Session, p?: { x: number; y: number }) => { setSessionMenuPoint(p ?? null); setSessionMenuTarget(s); }}
-        onPin={(s) => {
-          dispatch({ type: "UPDATE_SESSION", sessionId: s.id, patch: { pinned: !s.pinned } });
-          showToast("ok", s.pinned ? "Откреплено" : "Закреплено");
-        }}
-        activeId={active?.id ?? null}
-        onSelectSession={openDrawerSession}
-        search={search}
-        onSearchChange={setSearch}
-        onRename={renameSessionById}
-        onDelete={deleteSessionById}
-      />
 
 
 
@@ -3262,7 +3139,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           </>
         )}
       </Sheet>
-      </Animated.View>
+      </View>
     </View>
   );
 }

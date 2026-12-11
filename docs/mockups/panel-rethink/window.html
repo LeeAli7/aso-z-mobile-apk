@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Aso · окно</title>
+<style>
+  @font-face{font-family:M;src:url(fonts/MiSansLatin-Regular.otf)}
+  @font-face{font-family:M;font-weight:500;src:url(fonts/MiSansLatin-Medium.otf)}
+  @font-face{font-family:M;font-weight:600;src:url(fonts/MiSansLatin-Demibold.otf)}
+  @font-face{font-family:G;src:url(fonts/GeistMono-Regular.ttf)}
+  :root{
+    --bg:#0A0A0B; --pane:#0C0C0E; --win:#0A0A0B;
+    --surf:#161719; --surf2:#1D1E21;
+    --text:#F2F3F5; --dim:#A6ACB4; --mute:#6B7076;
+    --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.10);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#101112;font-family:M;color:var(--text);padding:28px;width:max-content;display:flex;gap:28px}
+  svg{display:block}
+  .wrap{width:1280px;display:flex;flex-direction:column;gap:10px}
+  .cap{font-family:G;font-size:10.5px;letter-spacing:1.4px;color:#7C8188}
+  .cap b{font-family:M;font-size:13.5px;font-weight:500;letter-spacing:0;color:#DDDFE3;margin-right:8px}
+  .frame{width:1280px;height:900px;background:var(--pane);border-radius:20px;overflow:hidden;display:flex;
+         box-shadow:0 30px 70px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.06)}
+
+  /* ── ПАНЕЛЬ (фон) ───────────────────────────────────────── */
+  .panel{width:320px;flex:none;display:flex;flex-direction:column;padding:16px 0 12px}
+  .pill-new{margin:0 16px;height:44px;border-radius:22px;background:var(--text);color:#08080A;display:flex;align-items:center;font-size:14.5px;font-weight:600}
+  .pill-new .ic{width:44px;height:44px;display:flex;align-items:center;justify-content:center}
+
+  .nav{margin-top:10px}
+  .navrow{height:44px;margin:1px 8px;border-radius:12px;display:flex;align-items:center;padding:0 8px;color:var(--dim);font-size:14.5px}
+  .navrow .ic{width:40px;display:flex;align-items:center;justify-content:center;color:var(--dim)}
+  .navrow.on{background:rgba(255,255,255,.055);color:var(--text);font-weight:500}
+  .navrow.on .ic{color:var(--text)}
+
+  .sep{height:1px;background:var(--line);margin:12px 16px 10px}
+
+  .search{height:34px;margin:0 16px 8px;border-radius:10px;background:rgba(255,255,255,.05);display:flex;align-items:center;gap:9px;padding:0 11px;color:var(--mute);font-size:13.5px}
+
+  .group{font-family:G;font-size:9.5px;letter-spacing:1.3px;color:#5F646A;padding:10px 24px 5px}
+  .chat{height:38px;margin:0 8px;border-radius:10px;display:flex;align-items:center;gap:9px;padding:0 14px;color:var(--dim);font-size:14px}
+  .chat .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chat .tm{font-family:G;font-size:9.5px;color:#5F646A}
+  .chat.on{background:rgba(255,255,255,.055);color:var(--text)}
+  .chat.on .tm{color:var(--dim)}
+  .live{width:5px;height:5px;border-radius:3px;background:#F2F3F5;flex:none}
+  .dotpad{width:5px;flex:none}
+
+  /* ── ОКНО ──────────────────────────────────────────────── */
+  .win{flex:1;margin:8px 8px 8px 0;background:var(--win);border:1px solid var(--line2);border-radius:24px;
+       box-shadow:0 18px 48px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.03);
+       display:flex;flex-direction:column;overflow:hidden;position:relative}
+  .winhead{height:58px;flex:none;display:flex;align-items:center;padding:0 22px;gap:10px}
+  .title{font-size:15px;font-weight:600;letter-spacing:-.1px}
+  .wsp{flex:1}
+  .chip{height:34px;border-radius:17px;border:1px solid var(--line2);display:flex;align-items:center;gap:8px;padding:0 12px;font-size:13px;color:var(--dim)}
+  .chip .d{width:5px;height:5px;border-radius:3px;background:var(--text)}
+  .roundbtn{width:34px;height:34px;border-radius:17px;display:flex;align-items:center;justify-content:center;color:var(--dim)}
+
+  .col{width:760px;margin:0 auto;flex:1;display:flex;flex-direction:column;min-height:0}
+  .feed{flex:1;padding:6px 0 0;overflow:hidden}
+  .me{display:flex;justify-content:flex-end;margin:14px 0 18px}
+  .bub{max-width:520px;background:rgba(255,255,255,.085);border-radius:18px;padding:10px 15px;font-size:15px;line-height:1.45}
+  .who{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mute);margin:0 0 10px}
+  .who b{font-weight:500;color:var(--dim)}
+  .ai{font-size:15px;line-height:1.6;color:#E8EAED}
+  .ai p+p{margin-top:9px}
+  .codewrap{border:1px solid var(--line);border-radius:12px;background:#0E0F11;margin:12px 0;overflow:hidden}
+  .codebar{height:30px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);font-family:G;font-size:10px;letter-spacing:.6px;color:#787E85}
+  .codebar .badge{margin-left:auto;color:#9AA1A9}
+  .code{padding:10px 12px;font-family:G;font-size:11.5px;line-height:1.6;color:#C6CBD1;white-space:pre}
+  .code .g{color:#8FBFA0}
+  .code .r{color:#C99A9A}
+  .code .k{color:#8EA3C0}
+
+  .composer-wrap{flex:none;padding:6px 0 18px}
+  .composer{height:52px;border-radius:26px;background:var(--surf);border:1px solid var(--line2);display:flex;align-items:center;padding:0 8px 0 18px;font-size:15px;color:var(--mute)}
+  .composer .right{margin-left:auto;display:flex;align-items:center;gap:6px}
+  .cbtn{width:36px;height:36px;border-radius:18px;display:flex;align-items:center;justify-content:center;color:#CFD3D8}
+  .send{width:36px;height:36px;border-radius:18px;background:var(--text);color:#08080A;display:flex;align-items:center;justify-content:center}
+
+  /* ── настройки внутри окна ─────────────────────────────── */
+  .set{width:640px;margin:0 auto;flex:1;display:flex;flex-direction:column;padding-top:4px}
+  .seth{font-size:26px;font-weight:600;letter-spacing:-.4px;margin-bottom:18px}
+  .srow{height:56px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);font-size:15px}
+  .srow .ic{width:28px;display:flex;align-items:center;justify-content:center;color:var(--dim)}
+  .srow .vffee{margin-left:auto;color:var(--mute);font-size:14px;display:flex;align-items:center;gap:8px}
+  .sgroup{font-family:G;font-size:9.5px;letter-spacing:1.3px;color:#5F646A;margin:20px 0 4px}
+</style>
+</head>
+<body>
+
+<!-- ═══ 1. чат ═══ -->
+<div class="wrap">
+  <div class="cap"><b>Чаты</b>ПАНЕЛЬ ВСЕГДА НА МЕСТЕ · ОКНО ПОВЕРХ · ШИРИНА ТЕКСТА 760 НЕ МЕНЯЕТСЯ</div>
+  <div class="frame">
+    <div class="panel">
+      <div class="pill-new">
+        <div class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"/></svg></div>
+        Новый чат
+      </div>
+
+      <div class="nav">
+        <div class="navrow on"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15a3 3 0 0 1-3 3H8l-4 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/></svg></span>Чаты</div>
+        <div class="navrow"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>Проекты</div>
+        <div class="navrow"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.4"/><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/></svg></span>Агенты</div>
+        <div class="navrow"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></span>Терминал</div>
+        <div class="navrow"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M10 13a4 4 0 0 0 5.7 0l2.6-2.6a4 4 0 1 0-5.7-5.7L11.3 6"/><path d="M14 11a4 4 0 0 0-5.7 0l-2.6 2.6a4 4 0 1 0 5.7 5.7L12.7 18"/></svg></span>Коннекторы</div>
+        <div class="navrow"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg></span>Хранилище</div>
+        <div class="navrow"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M18 6l-1.4 1.4M7.4 16.6L6 18"/></svg></span>Настройки</div>
+      </div>
+
+      <div class="sep"></div>
+
+      <div class="search">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.6"/><path d="M20 20l-4-4"/></svg>
+        Поиск по чатам
+      </div>
+
+      <div class="group">СЕГОДНЯ</div>
+      <div class="chat on"><span class="live"></span><span class="t">Калькулятор в стиле iOS</span><span class="tm">12:04</span></div>
+      <div class="chat"><span class="dotpad"></span><span class="t">Роутер режет скорость</span><span class="tm">11:20</span></div>
+      <div class="chat"><span class="dotpad"></span><span class="t">План на неделю</span><span class="tm">10:51</span></div>
+      <div class="chat"><span class="dotpad"></span><span class="t">Смета на вентиляцию</span><span class="tm">09:12</span></div>
+
+      <div class="group">ВЧЕРА</div>
+      <div class="chat"><span class="dotpad"></span><span class="t">Письмо в поддержку хостинга</span><span class="tm">21:40</span></div>
+      <div class="chat"><span class="dotpad"></span><span class="t">Разбор договора</span><span class="tm">18:05</span></div>
+      <div class="chat"><span class="dotpad"></span><span class="t">Идеи для лендинга</span><span class="tm">16:22</span></div>
+      <div class="chat"><span class="dotpad"></span><span class="t">Чек-лист переезда сервера</span><span class="tm">14:03</span></div>
+    </div>
+
+    <div class="win">
+      <div class="winhead">
+        <div class="title">Калькулятор в стиле iOS</div>
+        <div class="wsp"></div>
+        <div class="chip"><span class="d"></span>muse-ember<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 9.5l6 6 6-6"/></svg></div>
+        <div class="roundbtn"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/></svg></div>
+      </div>
+
+      <div class="col">
+        <div class="feed">
+          <div class="me"><div class="bub">Сделай калькулятор в стиле iOS — один html-файл</div></div>
+
+          <div class="who"><span class="live" style="width:5px;height:5px"></span><b>Пишу calculator.html</b></div>
+
+          <div class="ai">
+            <p>Собрал в одном файле: тёмная сетка 4×5, кнопки-пилюли, ноль слева широкий. Без зависимостей.</p>
+
+            <div class="codewrap">
+              <div class="codebar">calculator.html<span class="badge">10,3 КБ</span></div>
+              <div class="code"><span class="g">+</span> &lt;div class="grid"&gt;
+<span class="g">+</span>   &lt;button class="key fn"&gt;AC&lt;/button&gt;
+<span class="g">+</span>   &lt;button class="key op"&gt;÷&lt;/button&gt;
+<span class="r">−</span>   &lt;button class="key"&gt;7&lt;/button&gt;
+<span class="k">// 28 строк, 9 кнопок в ряду на планшете</span></div>
+            </div>
+
+            <p>Открой <span style="font-family:G;font-size:13px;color:#C6CBD1">http://127.0.0.1:8000</span> — сервер уже поднят.</p>
+          </div>
+        </div>
+
+        <div class="composer-wrap">
+          <div class="composer">Спросите что угодно
+            <div class="right">
+              <div class="cbtn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"/></svg></div>
+              <div class="send"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5.5M6 11l6-5.5 6 5.5"/></svg></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ 2. настройки ═══ -->
+<div class="wrap">
+  <div class="cap"><b>Настройки</b>ПАНЕЛЬ НЕ ИСЧЕЗАЕТ · В ОКНЕ ДРУГОЙ ЭКРАН · ШИРИНА ТЕКСТА ТА ЖЕ</div>
+  <div class="frame">
+    <div class="panel">
+      <div class="pill-new">
+        <div class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"/></svg></div>
+        Новый чат
+      </div>
+
+      <div class="nav">
+        <div class="navrow"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15a3 3 0 0 1-3 3H8l-4 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/></svg></span>Чаты</div>
+        <div class="navrow"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>Проекты</div>
+        <div class="navrow"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.4"/><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/></svg></span>Агенты</div>
+        <div class="navrow"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></span>Терминал</div>
+        <div class="navrow"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M10 13a4 4 0 0 0 5.7 0l2.6-2.6a4 4 0 1 0-5.7-5.7L11.3 6"/><path d="M14 11a4 4 0 0 0-5.7 0l-2.6 2.6a4 4 0 1 0 5.7 5.7L12.7 18"/></svg></span>Коннекторы</div>
+        <div class="navrow"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg></span>Хранилище</div>
+        <div class="navrow on"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M18 6l-1.4 1.4M7.4 16.6L6 18"/></svg></span>Настройки</div>
+      </div>
+
+      <div class="sep"></div>
+
+      <div class="search">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.6"/><path d="M20 20l-4-4"/></svg>
+        Поиск по чатам
+      </div>
+
+      <div class="group">СЕГОДНЯ</div>
+      <div class="chat"><span class="live"></span><span class="t">Калькулятор в стиле iOS</span><span class="tm">12:04</span></div>
+      <div class="chat"><span class="dotpad"></span><span class="t">Роутер режет скорость</span><span class="tm">11:20</span></div>
+      <div class="chat"><span class="dotpad"></span><span class="t">План на неделю</span><span class="tm">10:51</span></div>
+      <div class="chat"><span class="dotpad"></span><span class="t">Смета на вентиляцию</span><span class="tm">09:12</span></div>
+
+      <div class="group">ВЧЕРА</div>
+      <div class="chat"><span class="dotpad"></span><span class="t">Письмо в поддержку хостинга</span><span class="tm">21:40</span></div>
+      <div class="chat"><span class="dotpad"></span><span class="t">Разбор договора</span><span class="tm">18:05</span></div>
+      <div class="chat"><span class="dotpad"></span><span class="t">Идеи для лендинга</span><span class="tm">16:22</span></div>
+    </div>
+
+    <div class="win">
+      <div class="winhead">
+        <div class="title">Настройки</div>
+        <div class="wsp"></div>
+        <div class="chip"><span class="d"></span>muse-ember<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 9.5l6 6 6-6"/></svg></div>
+        <div class="roundbtn"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/></svg></div>
+      </div>
+
+      <div class="set">
+        <div class="seth">Настройки</div>
+
+        <div class="srow"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5z"/></svg></span>Тема<span class="vffee">Тёмная<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 9.5l6 6 6-6"/></svg></span></div>
+        <div class="srow"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="8.4"/><path d="M3.6 12h16.8M12 3.6c2.4 2.3 3.6 5.2 3.6 8.4S14.4 18.1 12 20.4C9.6 18.1 8.4 15.2 8.4 12S9.6 5.9 12 3.6z"/></svg></span>Язык<span class="vffee">Русский<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 9.5l6 6 6-6"/></svg></span></div>
+
+        <div class="sgroup">ПОДКЛЮЧЕНИЯ</div>
+        <div class="srow"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg></span>Провайдеры<span class="vffee">3 подключено<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9.5 6l6 6-6 6"/></svg></span></div>
+        <div class="srow"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="8.4"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></span>Модель по умолчанию<span class="vffee">muse-ember<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 9.5l6 6 6-6"/></svg></span></div>
+
+        <div class="sgroup">ДАННЫЕ</div>
+        <div class="srow"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg></span>Экспорт сессий<span class="vffee" style="color:#8FA0B8">json<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9.5 6l6 6-6 6"/></svg></span></div>
+        <div class="srow" style="border:0"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M9.5 7V5.4c0-.8.6-1.4 1.4-1.4h2.2c.8 0 1.4.6 1.4 1.4V7M6.5 7l.8 12.2c0 .7.6 1.3 1.3 1.3h6.8c.7 0 1.3-.6 1.3-1.3L17.5 7"/></svg></span>Очистить всё<span class="vffee" style="color:#B8837E">безвозвратно</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

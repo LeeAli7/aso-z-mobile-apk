@@ -2,13 +2,19 @@
  * Aso-z 2.0 — навигация по Kimi (4 вкладки: Чат / Поиск / Агент / Мои).
  * Всё в стиле Kimi: тёмный #0D0D0D, капсулы, Geist Mono, без эмодзи.
  */
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Platform, PermissionsAndroid, View, useWindowDimensions } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import { useFonts } from "expo-font";
 import { GestureHandlerRootView, GestureDetector, Gesture } from "react-native-gesture-handler";
-import Animated, { useSharedValue, useAnimatedStyle, withTiming, runOnJS, Easing as REasing } from "react-native-reanimated";
+import Animated, {
+  Easing as REasing,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { NavigationContainer, DefaultTheme, DarkTheme, createNavigationContainerRef } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -31,7 +37,9 @@ import { ToastHost, showToast } from "./src/design-system/components/Toast";
 import { ErrorBannerHost } from "./src/components/ErrorBanner";
 import { BootSplash } from "./src/components/loaders/BootSplash";
 import { LoaderLab } from "./src/screens/LoaderLab";
-import { SidePanel } from "./src/components/SidePanel";
+import { Rail } from "./src/components/Rail";
+import { SessionsWindow } from "./src/components/SessionsWindow";
+import { computeWindows } from "./src/layout/windows";
 
 /**
  * Проверка доступа к хранилищу при каждом запуске приложения (п.3).
@@ -75,46 +83,65 @@ const navRef = createNavigationContainerRef<any>();
  * Чатов, настроек и остальных экранов касается только окно; панель
  * не уезжает и не пересоздаётся, поэтому «вкладка Чаты» — это просто Main.
  */
+/**
+ * Оболочка планшета и телефона.
+ *
+ *  • Rail 76 — всегда в свёрнутом виде, открывать нечем.
+ *  • Окно сессий — отдельное окно, лежит левее окна чата.
+ *  • Окно чата — постоянной ширины. Открытие сессий его только сдвигает,
+ *    поэтому текст, пузыри и кнопка модели не пересобираются.
+ *  • Живой край — только вертикальная полоска на левой кромке окна чата.
+ */
 function RootNav() {
-  const { theme } = useApp();
+  const { theme, newSession, setActive } = useApp();
   const { width: W } = useWindowDimensions();
-  const tablet = W >= 720;
-  const railMax = Math.min(320, Math.round(W * 0.34));
-  const insetsWindow = 8;
+  const L = computeWindows(W);
+  const shift = L.sessionsW + L.gap;
 
-  const [collapsed, setCollapsed] = useState(true);
   const [route, setRoute] = useState("Main");
-
-  const pw = useSharedValue(76);
-  const prog = useSharedValue(0);
-  const startW = useSharedValue(76);
-  const curve = REasing.bezier(0.22, 0.68, 0.2, 1);
+  // на планшете сессии открыты сразу: чат и список — два окна рядом
+  const [open, setOpen] = useState(L.tablet);
+  const p = useSharedValue(L.tablet ? 1 : 0);
+  const startP = useSharedValue(0);
 
   useEffect(() => {
-    if (!tablet) return;
-    pw.value = withTiming(collapsed ? 76 : railMax, { duration: 300, easing: curve });
-    prog.value = withTiming(collapsed ? 0 : 1, { duration: 240 });
-  }, [collapsed, railMax, tablet]);
+    p.value = withTiming(open ? 1 : 0, { duration: 320, easing: REasing.bezier(0.22, 0.68, 0.2, 1) });
+  }, [open]);
 
-  const panelStyle = useAnimatedStyle(() => ({ width: pw.value }));
-  const gripStyle = useAnimatedStyle(() => ({ opacity: 0.35 + prog.value * 0.4 }));
+  // Жест создаётся один раз: при каждом ре-рендере (а он бывает на каждой
+  // смене экрана) новый Gesture.Pan рвал бы уже начатый drag.
+  const drag = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX([-4, 4])
+        .hitSlop({ left: 16, right: 16 })
+        .onStart(() => {
+          startP.value = p.value;
+        })
+        .onUpdate((e) => {
+          const v = startP.value + e.translationX / shift;
+          p.value = v < 0 ? 0 : v > 1 ? 1 : v;
+        })
+        .onEnd((e) => {
+          const want = e.velocityX > 320 ? true : e.velocityX < -320 ? false : p.value >= 0.5;
+          p.value = withTiming(want ? 1 : 0, { duration: 260, easing: REasing.bezier(0.22, 0.68, 0.2, 1) });
+          runOnJS(setOpen)(want);
+        }),
+    [shift],
+  );
 
-  // Ручка окна: тянем влево — панель раскрывается, вправо — сворачивается.
-  const drag = Gesture.Pan()
-    .onStart(() => {
-      startW.value = pw.value;
-    })
-    .onUpdate((e) => {
-      const next = Math.min(railMax, Math.max(76, startW.value - e.translationX));
-      pw.value = next;
-      prog.value = (next - 76) / Math.max(1, railMax - 76);
-    })
-    .onEnd((e) => {
-      const open = pw.value > 76 + (railMax - 76) * 0.5 || e.velocityX < -420;
-      pw.value = withTiming(open ? railMax : 76, { duration: 260, easing: curve });
-      prog.value = withTiming(open ? 1 : 0, { duration: 220 });
-      runOnJS(setCollapsed)(open);
-    });
+  const chatStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: L.baseLeft + L.travel * p.value }],
+  }));
+  // Окно сессий выезжает из-под окна чата: правый край всегда приклеен к его
+  // левой кромке, а видимая ширина растёт. Так ничего не просвечивает в зазор.
+  const sessionBoxStyle = useAnimatedStyle(() => {
+    const w = L.sessionsW * p.value;
+    return {
+      width: w,
+      left: L.baseLeft + L.travel * p.value - L.gap - w,
+    };
+  });
 
   const navTheme = {
     ...(theme.name === "dark" ? DarkTheme : DefaultTheme),
@@ -145,51 +172,92 @@ function RootNav() {
     </Stack.Navigator>
   );
 
+  const go = (r: string) => {
+    if (navRef.isReady()) navRef.navigate(r as never);
+  };
+
+  const newChat = () => {
+    const id = newSession();
+    setActive(id);
+    go("Main");
+  };
+
   return (
     <NavigationContainer
       theme={navTheme}
       ref={navRef}
       onStateChange={() => setRoute(navRef.getCurrentRoute()?.name ?? "Main")}
     >
-      {tablet ? (
-        <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.bg }}>
-          <Animated.View style={panelStyle}>
-            <SidePanel
-              w={pw}
-              progress={prog}
-              collapsed={collapsed}
-              current={route}
-              onToggle={() => setCollapsed((v) => !v)}
-              onNavigate={(r) => { if (navRef.isReady()) navRef.navigate(r as never); }}
-            />
+      <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.bg }}>
+        <Rail p={p} width={L.railW} current={route} onNavigate={go} onNewChat={newChat} />
+
+        <View style={{ flex: 1, overflow: "hidden" }}>
+          <Animated.View
+            style={[
+              { position: "absolute", top: 8, bottom: 8, overflow: "hidden", borderRadius: 22 },
+              sessionBoxStyle,
+            ]}
+          >
+            <View style={{ flex: 1, width: L.sessionsW, marginLeft: "auto" }}>
+              <View
+                style={{
+                  flex: 1,
+                  borderRadius: 22,
+                  backgroundColor: theme.bg,
+                  borderWidth: 1,
+                  borderColor: theme.border,
+                  overflow: "hidden",
+                }}
+              >
+                <SessionsWindow onPicked={() => { setOpen(false); go("Main"); }} />
+              </View>
+            </View>
           </Animated.View>
 
-          {/* окно: скруглено, поверх панели, с ручкой для жеста */}
-          <View
-            style={{
-              flex: 1,
-              marginVertical: insetsWindow,
-              marginRight: insetsWindow,
-              borderRadius: 24,
-              overflow: "hidden",
-              backgroundColor: theme.bg,
-              borderWidth: 1,
-              borderColor: theme.border,
-            }}
+          <Animated.View
+            style={[
+              {
+                position: "absolute",
+                top: 8,
+                bottom: 8,
+                left: 0,
+                width: L.chatW,
+                borderRadius: 22,
+                overflow: "hidden",
+                backgroundColor: theme.bg,
+                borderWidth: 1,
+                borderColor: theme.border,
+                zIndex: 2,
+                elevation: 6,
+                shadowColor: "#000",
+                shadowOpacity: 0.35,
+                shadowRadius: 18,
+                shadowOffset: { width: 0, height: 6 },
+              },
+              chatStyle,
+            ]}
           >
             {stack}
-            <View pointerEvents="box-none" style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 18, justifyContent: "center" }}>
-              <GestureDetector gesture={drag}>
-                <View style={{ width: 18, height: 92, alignItems: "center", justifyContent: "center" }} accessibilityLabel="Ширина панели">
-                  <Animated.View style={[gripStyle, { width: 3, height: 56, borderRadius: 2, backgroundColor: theme.dim }]} />
-                </View>
-              </GestureDetector>
-            </View>
-          </View>
+
+            {/* живой край: тянем вправо — открываются сессии, влево — прячутся */}
+            <GestureDetector gesture={drag}>
+              <Animated.View
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  top: "50%",
+                  marginTop: -28,
+                  width: 18,
+                  height: 56,
+                  justifyContent: "center",
+                }}
+              >
+                <View style={{ width: 3, height: 56, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.20)" }} />
+              </Animated.View>
+            </GestureDetector>
+          </Animated.View>
         </View>
-      ) : (
-        stack
-      )}
+      </View>
     </NavigationContainer>
   );
 }
