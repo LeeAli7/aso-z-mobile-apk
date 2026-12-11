@@ -3,7 +3,7 @@
  * Всё в стиле Kimi: тёмный #0D0D0D, капсулы, Geist Mono, без эмодзи.
  */
 import React, { useEffect, useMemo, useState } from "react";
-import { Platform, PermissionsAndroid, View, useWindowDimensions } from "react-native";
+import { Platform, PermissionsAndroid, Pressable, Text, View, useWindowDimensions } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import { useFonts } from "expo-font";
@@ -17,7 +17,8 @@ import Animated, {
 } from "react-native-reanimated";
 import { NavigationContainer, DefaultTheme, DarkTheme, createNavigationContainerRef } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import { AppIcon } from "./src/design-system/components/AppIcon";
 
 import { AppProvider, useApp } from "./src/store/AppStore";
 import { ChatScreen } from "./src/screens/ChatScreen";
@@ -145,6 +146,24 @@ function RootNav() {
 
   // Планшет: окно стоит на месте (travel 0), телефон: уезжает за сессиями.
   // Ручка — на левой кромке ОКНА ЧАТА (а не стыка): она едет вместе с рамкой.
+  const insets = useSafeAreaInsets();
+  // Белая кнопка «Новая сессия»: в рельсе стоит кружком, при открытии окна
+  // сессий уезжает вправо и растягивается в его шапку — вместо надписи.
+  const heroTopClosed = insets.top + 14;
+  const heroTopOpen = L.pad + (insets.top > 0 ? Math.max(6, insets.top - 8) : 10) + 5;
+  const heroLeftClosed = 16;
+  const heroLeftOpen = L.railW + L.pad + 14;
+  const heroWOpen = Math.max(44, L.sessionsW - 28);
+  const heroStyle = useAnimatedStyle(() => ({
+    top: heroTopClosed + (heroTopOpen - heroTopClosed) * p.value,
+    left: heroLeftClosed + (heroLeftOpen - heroLeftClosed) * p.value,
+    width: 44 + (heroWOpen - 44) * p.value,
+  }));
+  const heroLabelStyle = useAnimatedStyle(() => {
+    const t = Math.min(1, Math.max(0, (p.value - 0.45) / 0.35));
+    return { opacity: t, marginLeft: 8 * t, transform: [{ translateY: 4 * (1 - t) }] };
+  });
+
   const gripStyle = useAnimatedStyle(() => ({
     left: L.baseLeft + (L.sessionsW + L.gap) * p.value - 9,
   }));
@@ -223,6 +242,30 @@ function RootNav() {
     >
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.bg }}>
         <Rail p={p} width={L.railW} current={route} onNavigate={go} onNewChat={newChat} />
+
+        {chatsRoute ? (
+          <Animated.View style={[{ position: "absolute", height: 44, zIndex: 50, elevation: 12 }, heroStyle]}>
+            <Pressable
+              onPress={newChat}
+              accessibilityLabel="Новая сессия"
+              style={({ pressed }) => ({
+                flex: 1,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: theme.text,
+                borderRadius: 22,
+                overflow: "hidden",
+                opacity: pressed ? 0.88 : 1,
+              })}
+            >
+              <AppIcon name="plus" color={theme.bg} size={19} strokeWidth={2.2} />
+              <Animated.Text numberOfLines={1} style={[{ color: theme.bg, fontSize: 14.5, fontWeight: "600" }, heroLabelStyle]}>
+                Новая сессия
+              </Animated.Text>
+            </Pressable>
+          </Animated.View>
+        ) : null}
 
         <View style={{ flex: 1, overflow: "hidden" }}>
           <Animated.View

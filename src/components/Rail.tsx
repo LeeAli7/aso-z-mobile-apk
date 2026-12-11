@@ -40,30 +40,15 @@ export function Rail({
   const { theme } = useApp();
   const insets = useSafeAreaInsets();
 
-  const plusStyle = useAnimatedStyle(() => ({
-    opacity: 1 - p.value,
-    transform: [{ scale: 1 - 0.08 * p.value }],
-  }));
   const navStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: -LIFT * p.value }],
   }));
 
   return (
     <View style={{ width, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 10, alignItems: "center" }}>
-      <Animated.View style={plusStyle} pointerEvents="box-none">
-        <Pressable
-          onPress={onNewChat}
-          accessibilityLabel="Новый чат"
-          style={({ pressed }) => ({
-            width: 44, height: 44, borderRadius: 22,
-            backgroundColor: theme.text,
-            alignItems: "center", justifyContent: "center",
-            opacity: pressed ? 0.85 : 1,
-          })}
-        >
-          <AppIcon name="plus" color={theme.bg} size={19} strokeWidth={2.2} />
-        </Pressable>
-      </Animated.View>
+      {/* место под белую кнопку: она живёт отдельным слоем и уезжает
+          в окно сессий, поэтому здесь только держим отступ */}
+      <View style={{ width: 44, height: 44 }} pointerEvents="none" />
 
       <Animated.View style={[{ marginTop: 26, alignItems: "center" }, navStyle]}>
         {NAV.map((n) => {

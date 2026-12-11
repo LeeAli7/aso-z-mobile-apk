@@ -2300,18 +2300,22 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             flex: 1,
             width: chatW,
             alignSelf: tablet ? "center" : "flex-start",
-            overflow: "hidden",
             zIndex: 20,
-            backgroundColor: theme.bg,
-            borderRadius: tablet ? 0 : 26,
+            backgroundColor: "transparent",
           },
           colStyle,
           drawerStyle,
         ]}
       >
+      {/* Скругление и обрезка — на вложенном слое БЕЗ transform: android
+          не обрезает углы у трансформированного вида. */}
+      <View style={{ flex: 1, overflow: "hidden", backgroundColor: tablet ? "transparent" : theme.bg, borderRadius: tablet ? 0 : 26 }}>
       {/* Тап по уехавшему окну закрывает панель: затемнения нет, окно само ушло. */}
+      {/* Закрытие панели тапом по чату — но капсулу ввода не перекрываем:
+          иначе первый тап по полю только закрывает панель, а клавиатура
+          не появляется. */}
       {drawerOpen && !tablet ? (
-        <Pressable style={{ ...StyleSheet.absoluteFill, zIndex: 40 }} onPress={() => setDrawerOpen(false)} />
+        <Pressable style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 96, zIndex: 40 }} onPress={() => setDrawerOpen(false)} />
       ) : null}
       {/* шапка-минимум (вариант B): бургер + название + новый чат.
           Модель/конфиг/сессии живут в боковой панели. */}
@@ -3247,6 +3251,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           </>
         )}
       </Sheet>
+      </View>
       </Reanimated.View>
 
       {/* Шторка телефона: перо, отделы, поиск и сессии — всё как было. */}

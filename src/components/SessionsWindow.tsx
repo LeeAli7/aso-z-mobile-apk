@@ -2,12 +2,31 @@
  * Окно сессий — отдельное окно слева от чата. Внутри свои «Новый чат» и поиск,
  * поэтому в рельсе кнопка плюса больше не нужна, когда окно открыто.
  */
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import Animated, { Easing as REasing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, {
+  Easing as REasing,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon } from "../design-system/components/AppIcon";
 import { useApp } from "../store/AppStore";
+
+/** Живая сессия: точка дышит, пока агент работает. */
+function LiveDot({ color }: { color: string }) {
+  const v = useSharedValue(0);
+  useEffect(() => {
+    v.value = withRepeat(withTiming(1, { duration: 900, easing: REasing.inOut(REasing.ease) }), -1, true);
+  }, []);
+  const st = useAnimatedStyle(() => ({
+    opacity: 0.3 + 0.7 * v.value,
+    transform: [{ scale: 0.75 + 0.4 * v.value }],
+  }));
+  return <Animated.View style={[{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }, st]} />;
+}
 
 export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
   const { theme, state, t, newSession, setActive, dispatch, deleteSession } = useApp();
@@ -83,25 +102,8 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
 
   return (
     <View onLayout={(e) => setBoxW(e.nativeEvent.layout.width)} style={{ flex: 1, paddingTop: insets.top > 0 ? Math.max(6, insets.top - 8) : 10 }}>
-      <View style={{ height: 54, flexDirection: "row", alignItems: "center", paddingLeft: 18, paddingRight: 12 }}>
-        <Text style={{ flex: 1, color: theme.text, fontSize: 15, fontWeight: "600" }}>{t("sessions")}</Text>
-        <Pressable
-          onPress={() => {
-            const id = newSession();
-            setActive(id);
-            onPicked();
-          }}
-          accessibilityLabel={t("newSession")}
-          style={({ pressed }) => ({
-            width: 34, height: 34, borderRadius: 17,
-            backgroundColor: "rgba(255,255,255,0.06)",
-            alignItems: "center", justifyContent: "center",
-            opacity: pressed ? 0.6 : 1,
-          })}
-        >
-          <AppIcon name="plus" color={theme.text} size={16} strokeWidth={2.1} />
-        </Pressable>
-      </View>
+      {/* шапку занимает белая кнопка «Новая сессия», которая приезжает сюда из рельсы */}
+      <View style={{ height: 54 }} />
 
       <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: insets.bottom + 78 }}>
@@ -133,7 +135,7 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
                   })}
                 >
                   {!!s.pinned && <AppIcon name="pin" color={theme.dim} size={13} />}
-                  {live && <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: theme.text }} />}
+                  {live && <LiveDot color={theme.text} />}
                   {renaming?.id === s.id ? (
                     <TextInput
                       value={renaming.value}
