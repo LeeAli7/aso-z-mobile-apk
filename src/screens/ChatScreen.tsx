@@ -27,7 +27,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import { commit as hapticCommit, tap as hapticTap } from "../core/haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import Reanimated, { FadeIn, FadeOut, LinearTransition, useSharedValue, useAnimatedStyle, withTiming, Easing as REasing } from "react-native-reanimated";
+import Reanimated, { FadeIn, FadeOut, LinearTransition, interpolateColor, useSharedValue, useAnimatedStyle, withTiming, Easing as REasing } from "react-native-reanimated";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
@@ -247,6 +247,11 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const [search, setSearch] = useState("");
   const drawerProg = useSharedValue(0);
   const drawerStyle = useAnimatedStyle(() => ({ transform: [{ translateX: 320 * drawerProg.value }] }));
+  // «Выкус» угла: в покое он цвета фона (не виден), при открытой панели —
+  // цвета панели, поэтому угол окна читается скруглённым.
+  const notchStyle = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(drawerProg.value, [0, 1], [theme.bg, theme.surface]),
+  }));
   const [sessionMenuTarget, setSessionMenuTarget] = useState<Session | null>(null);
   // точка нажатия (pageX/pageY) — мини-меню сессии выезжает РЯДОМ С ПАЛЬЦЕМ,
   // а не шторкой снизу
@@ -2274,39 +2279,33 @@ export function ChatScreen({ navigation }: { navigation: any }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: tablet ? "transparent" : theme.bg }}>
-      {/* Маска окна без transform: android скругляет углы только у
-          нетрансформированного вида. Внутри — слой, который уезжает. */}
-      <View
-        style={{
-          position: "absolute",
-          top: 0,
-          bottom: 0,
-          left: 0,
-          right: 0,
-          zIndex: 20,
-          borderRadius: tablet ? 0 : 26,
-          overflow: "hidden",
-          backgroundColor: "transparent",
-        }}
-      >
       <Reanimated.View
         style={[
           {
             flex: 1,
-            width: tablet ? chatW : undefined,
-            alignSelf: tablet ? "center" : "stretch",
-            backgroundColor: theme.bg,
+            width: chatW,
+            alignSelf: tablet ? "center" : "flex-start",
+            zIndex: 20,
+            backgroundColor: tablet ? "transparent" : theme.bg,
+            borderRadius: tablet ? 0 : 26,
+            overflow: "hidden",
           },
           colStyle,
           drawerStyle,
         ]}
       >
-      {/* Тап по уехавшему окну закрывает панель: затемнения нет, окно само ушло. */}
-      {/* Закрытие панели тапом по чату — но капсулу ввода не перекрываем:
-          иначе первый тап по полю только закрывает панель, а клавиатура
-          не появляется. */}
-      {drawerOpen && !tablet ? (
-        <Pressable style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 96, zIndex: 40 }} onPress={() => setDrawerOpen(false)} />
+      {/* Углы. Android не обрезает скругление у сдвигаемого вида, поэтому
+          рисуем их сами: в угол кладём «выкус» цвета панели и тёмный диск —
+          в закрытом виде выкус цвета фона и его не видно. */}
+      {!tablet ? (
+        <>
+          <Reanimated.View pointerEvents="none" style={[{ position: "absolute", left: 0, top: 0, width: 26, height: 26, overflow: "hidden", zIndex: 30 }, notchStyle]}>
+            <View style={{ position: "absolute", left: -26, top: -26, width: 52, height: 52, borderRadius: 26, backgroundColor: theme.bg }} />
+          </Reanimated.View>
+          <Reanimated.View pointerEvents="none" style={[{ position: "absolute", left: 0, bottom: 0, width: 26, height: 26, overflow: "hidden", zIndex: 30 }, notchStyle]}>
+            <View style={{ position: "absolute", left: -26, bottom: -26, width: 52, height: 52, borderRadius: 26, backgroundColor: theme.bg }} />
+          </Reanimated.View>
+        </>
       ) : null}
       {/* шапка-минимум (вариант B): бургер + название + новый чат.
           Модель/конфиг/сессии живут в боковой панели. */}
@@ -3243,7 +3242,15 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         )}
       </Sheet>
       </Reanimated.View>
-      </View>
+
+      {/* Тап по видимой части чата закрывает панель. Слой лежит в корне и
+          начинается ровно от кромки панели — кнопки панели не перекрывает. */}
+      {drawerOpen && !tablet ? (
+        <Pressable
+          style={{ position: "absolute", left: 320, right: 0, top: 0, bottom: 96, zIndex: 40 }}
+          onPress={() => setDrawerOpen(false)}
+        />
+      ) : null}
 
       {/* Шторка телефона: перо, отделы, поиск и сессии — всё как было. */}
       {tablet ? null : (
