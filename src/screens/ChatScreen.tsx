@@ -2284,7 +2284,14 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             zIndex: 20,
             elevation: tablet ? 0 : 20,
             backgroundColor: theme.bg,
-            borderRadius: drawerOpen && !tablet ? 22 : 0,
+            // Окно всегда со скруглёнными углами: в покое фон под ним того же
+            // цвета и скругления не видно, а когда панель открыта и окно
+            // уехало вправо — углы читаются поверх панели.
+            borderRadius: tablet ? 0 : 26,
+            shadowColor: "#000",
+            shadowOpacity: drawerOpen && !tablet ? 0.45 : 0,
+            shadowRadius: 20,
+            shadowOffset: { width: -8, height: 0 },
           },
           colStyle,
           drawerStyle,
