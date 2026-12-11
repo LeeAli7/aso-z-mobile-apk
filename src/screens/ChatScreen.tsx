@@ -2273,7 +2273,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const cronSessions = sessionList.filter((x) => !!x.cron);
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+    <View style={{ flex: 1, backgroundColor: tablet ? "transparent" : theme.bg }}>
       <Reanimated.View
         style={[
           {

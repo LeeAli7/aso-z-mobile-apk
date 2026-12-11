@@ -215,6 +215,7 @@ export function Sheet({
 
             {/* контент — скроллится, свайп закрытия НЕ вмешивается (он на хендле) */}
             <ScrollView
+              showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 24 }}
             >

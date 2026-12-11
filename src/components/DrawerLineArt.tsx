@@ -550,7 +550,9 @@ export function DrawerLineArt({
             left: 0,
             bottom: 0,
             width: WIDTH,
-            backgroundColor: theme.bg,
+            // как капсула ввода и кнопки моделей: панель на том же уровне
+            // поверхности, поэтому в открытом виде заметно выделяется
+            backgroundColor: theme.surface,
             borderRightWidth: 1,
             borderRightColor: theme.border,
             paddingTop: insets.top + 18,
@@ -558,7 +560,7 @@ export function DrawerLineArt({
             transform: [{ translateX: slide }],
           }}
         >
-          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>{panelBody}</ScrollView>
+          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>{panelBody}</ScrollView>
         </Animated.View>
     </View>
   );

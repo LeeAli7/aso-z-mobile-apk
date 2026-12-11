@@ -114,6 +114,13 @@ function RootNav() {
     if (L.tablet) setOpen(true);
   }, [L.tablet]);
 
+  // Окно сессий — принадлежность именно чатов. Ушли в настройки — оно
+  // закрывается, и открыть его там нечем: ручки на других экранах нет.
+  const chatsRoute = route === "Main";
+  useEffect(() => {
+    if (!chatsRoute) setOpen(false);
+  }, [chatsRoute]);
+
   // Жест создаётся один раз: при каждом ре-рендере (а он бывает на каждой
   // смене экрана) новый Gesture.Pan рвал бы уже начатый drag.
   const drag = useMemo(
@@ -137,8 +144,14 @@ function RootNav() {
   );
 
   // Планшет: окно стоит на месте (travel 0), телефон: уезжает за сессиями.
+  // Ручка — на левой кромке ОКНА ЧАТА (а не стыка): она едет вместе с рамкой.
   const gripStyle = useAnimatedStyle(() => ({
     left: L.baseLeft + (L.sessionsW + L.gap) * p.value - 9,
+  }));
+  // Рамка окна чата: при открытых сессиях она сужается, но это пустой фон —
+  // текст внутри живёт в колонке постоянной ширины и только сдвигается.
+  const frameStyle = useAnimatedStyle(() => ({
+    left: L.baseLeft + (L.sessionsW + L.gap) * p.value,
   }));
   const chatStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: L.travel * p.value }],
@@ -244,6 +257,29 @@ function RootNav() {
             </View>
           </Animated.View>
 
+          {/* рамка окна — отдельный фон: меняется только её левый край */}
+          <Animated.View
+            style={[
+              {
+                position: "absolute",
+                top: L.pad,
+                bottom: L.pad,
+                right: L.pad,
+                borderRadius: 22,
+                backgroundColor: theme.bg,
+                borderWidth: 1,
+                borderColor: theme.border,
+                zIndex: 1,
+                elevation: 6,
+                shadowColor: "#000",
+                shadowOpacity: 0.35,
+                shadowRadius: 18,
+                shadowOffset: { width: 0, height: 6 },
+              },
+              frameStyle,
+            ]}
+          />
+
           <Animated.View
             style={[
               {
@@ -254,15 +290,8 @@ function RootNav() {
                 width: L.chatW,
                 borderRadius: 22,
                 overflow: "hidden",
-                backgroundColor: theme.bg,
-                borderWidth: 1,
-                borderColor: theme.border,
+                backgroundColor: "transparent",
                 zIndex: 2,
-                elevation: 6,
-                shadowColor: "#000",
-                shadowOpacity: 0.35,
-                shadowRadius: 18,
-                shadowOffset: { width: 0, height: 6 },
               },
               chatStyle,
             ]}
@@ -270,9 +299,9 @@ function RootNav() {
             <WinProvider value={p}>{stack}</WinProvider>
           </Animated.View>
 
-        {/* Живой край живёт на стыке двух окон: в закрытом виде — на левой
-            кромке чата, в открытом — на кромке сессий. Иначе при открытых
-            сессиях ручка оказывается под их окном и до неё не достать. */}
+        {/* Живой край — левая кромка окна чата. В настройках его нет:
+            сессии — часть чатов, не глобальная панель. */}
+        {chatsRoute ? (
         <GestureDetector gesture={drag}>
           <Animated.View
             style={[
@@ -290,9 +319,10 @@ function RootNav() {
               gripStyle,
             ]}
           >
-            <View style={{ width: 3, height: 56, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.20)" }} />
+            <View style={{ width: 3, height: 56, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.22)" }} />
           </Animated.View>
         </GestureDetector>
+        ) : null}
         </View>
       </View>
     </NavigationContainer>

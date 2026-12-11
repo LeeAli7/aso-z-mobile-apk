@@ -173,6 +173,7 @@ export function DetailSheet({ visible, onClose, title, subtitle, action, childre
           </View>
 
           <ScrollView
+            showsVerticalScrollIndicator={false}
             style={{ flex: 1 }}
             contentContainerStyle={{
               paddingTop: subtitle ? 74 : 62,
@@ -180,7 +181,6 @@ export function DetailSheet({ visible, onClose, title, subtitle, action, childre
               // низ: строки доходят до края, но последнюю можно поднять выше пальца
               paddingBottom: 64 + insets.bottom,
             }}
-            showsVerticalScrollIndicator={false}
           >
             {children}
           </ScrollView>

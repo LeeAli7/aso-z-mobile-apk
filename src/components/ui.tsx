@@ -278,7 +278,7 @@ export function BottomSheet({
           {/* Содержимое окна гаснет к краям: сверху и снизу мягкий переход в
               фон окна вместо жёсткой полосы, по которой обрезается текст. */}
           <View style={{ flexShrink: 1 }}>
-            <ScrollView bounces={false} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }}>
+            <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={{ flexGrow: 0 }}>
               {children}
             </ScrollView>
             <LinearGradient
