@@ -2274,6 +2274,26 @@ export function ChatScreen({ navigation }: { navigation: any }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: tablet ? "transparent" : theme.bg }}>
+      {/* Тень — отдельным слоем: на Android elevation ломает обрезку углов,
+          поэтому окно чата остаётся без elevation и честно скругляется. */}
+      {!tablet ? (
+        <Reanimated.View
+          pointerEvents="none"
+          style={[
+            {
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: 0,
+              width: chatW,
+              borderRadius: 26,
+              backgroundColor: theme.bg,
+              elevation: 16,
+            },
+            drawerStyle,
+          ]}
+        />
+      ) : null}
       <Reanimated.View
         style={[
           {
@@ -2282,16 +2302,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             alignSelf: tablet ? "center" : "flex-start",
             overflow: "hidden",
             zIndex: 20,
-            elevation: tablet ? 0 : 20,
             backgroundColor: theme.bg,
-            // Окно всегда со скруглёнными углами: в покое фон под ним того же
-            // цвета и скругления не видно, а когда панель открыта и окно
-            // уехало вправо — углы читаются поверх панели.
             borderRadius: tablet ? 0 : 26,
-            shadowColor: "#000",
-            shadowOpacity: drawerOpen && !tablet ? 0.45 : 0,
-            shadowRadius: 20,
-            shadowOffset: { width: -8, height: 0 },
           },
           colStyle,
           drawerStyle,
