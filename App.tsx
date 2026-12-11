@@ -137,6 +137,9 @@ function RootNav() {
   );
 
   // Планшет: окно стоит на месте (travel 0), телефон: уезжает за сессиями.
+  const gripStyle = useAnimatedStyle(() => ({
+    left: L.baseLeft + (L.sessionsW + L.gap) * p.value - 9,
+  }));
   const chatStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: L.travel * p.value }],
   }));
@@ -265,24 +268,31 @@ function RootNav() {
             ]}
           >
             <WinProvider value={p}>{stack}</WinProvider>
-
-            {/* живой край: тянем вправо — открываются сессии, влево — прячутся */}
-            <GestureDetector gesture={drag}>
-              <Animated.View
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  top: "50%",
-                  marginTop: -28,
-                  width: 18,
-                  height: 56,
-                  justifyContent: "center",
-                }}
-              >
-                <View style={{ width: 3, height: 56, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.20)" }} />
-              </Animated.View>
-            </GestureDetector>
           </Animated.View>
+
+        {/* Живой край живёт на стыке двух окон: в закрытом виде — на левой
+            кромке чата, в открытом — на кромке сессий. Иначе при открытых
+            сессиях ручка оказывается под их окном и до неё не достать. */}
+        <GestureDetector gesture={drag}>
+          <Animated.View
+            style={[
+              {
+                position: "absolute",
+                top: "50%",
+                marginTop: -28,
+                width: 18,
+                height: 56,
+                alignItems: "center",
+                justifyContent: "center",
+                zIndex: 6,
+                elevation: 12,
+              },
+              gripStyle,
+            ]}
+          >
+            <View style={{ width: 3, height: 56, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.20)" }} />
+          </Animated.View>
+        </GestureDetector>
         </View>
       </View>
     </NavigationContainer>
