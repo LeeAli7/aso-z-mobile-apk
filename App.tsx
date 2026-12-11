@@ -108,6 +108,11 @@ function RootNav() {
     p.value = withTiming(open ? 1 : 0, { duration: 320, easing: REasing.bezier(0.22, 0.68, 0.2, 1) });
   }, [open]);
 
+  // повернули телефон в планшет — сессии открываются сами
+  useEffect(() => {
+    if (L.tablet) setOpen(true);
+  }, [L.tablet]);
+
   // Жест создаётся один раз: при каждом ре-рендере (а он бывает на каждой
   // смене экрана) новый Gesture.Pan рвал бы уже начатый drag.
   const drag = useMemo(
@@ -209,7 +214,7 @@ function RootNav() {
                   overflow: "hidden",
                 }}
               >
-                <SessionsWindow onPicked={() => { setOpen(false); go("Main"); }} />
+                <SessionsWindow onPicked={() => { if (!L.tablet) setOpen(false); go("Main"); }} />
               </View>
             </View>
           </Animated.View>
