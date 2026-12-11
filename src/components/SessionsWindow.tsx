@@ -3,15 +3,16 @@
  * поэтому в рельсе кнопка плюса больше не нужна, когда окно открыто.
  */
 import React, { useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon } from "../design-system/components/AppIcon";
 import { useApp } from "../store/AppStore";
 
 export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
-  const { theme, state, t, newSession, setActive } = useApp();
+  const { theme, state, t, newSession, setActive, dispatch, deleteSession } = useApp();
   const insets = useSafeAreaInsets();
   const [q, setQ] = useState("");
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
 
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -29,6 +30,35 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
   const pick = (id: string) => {
     setActive(id);
     onPicked();
+  };
+
+  // Долгое нажатие — те же действия, что раньше были в шторке: закрепить,
+  // переименовать (правка прямо в строке), удалить с подтверждением.
+  const menu = (s: { id: string; name: string; pinned?: boolean }) => {
+    Alert.alert(s.name, undefined, [
+      {
+        text: s.pinned ? "Открепить" : "Закрепить",
+        onPress: () => dispatch({ type: "UPDATE_SESSION", sessionId: s.id, patch: { pinned: !s.pinned } }),
+      },
+      { text: "Переименовать", onPress: () => setRenaming({ id: s.id, value: s.name }) },
+      {
+        text: "Удалить",
+        style: "destructive",
+        onPress: () =>
+          Alert.alert("Удалить сессию?", s.name, [
+            { text: "Отмена", style: "cancel" },
+            { text: "Удалить", style: "destructive", onPress: () => deleteSession(s.id) },
+          ]),
+      },
+      { text: "Отмена", style: "cancel" },
+    ]);
+  };
+
+  const commitRename = () => {
+    if (!renaming) return;
+    const name = renaming.value.trim();
+    if (name) dispatch({ type: "UPDATE_SESSION", sessionId: renaming.id, patch: { name, titleEdited: true } });
+    setRenaming(null);
   };
 
   return (
@@ -88,6 +118,8 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
                 <Pressable
                   key={s.id}
                   onPress={() => pick(s.id)}
+                  onLongPress={() => menu(s)}
+                  delayLongPress={320}
                   style={({ pressed }) => ({
                     height: 40, marginHorizontal: 8, marginVertical: 1, borderRadius: 11,
                     paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 8,
@@ -97,11 +129,23 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
                 >
                   {!!s.pinned && <AppIcon name="pin" color={theme.dim} size={13} />}
                   {live && <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: theme.text }} />}
-                  <Text numberOfLines={1} style={{
-                    flex: 1, fontSize: 13.8,
-                    color: on ? theme.text : theme.dim,
-                    fontWeight: on ? "600" : "400",
-                  }}>{s.name}</Text>
+                  {renaming?.id === s.id ? (
+                    <TextInput
+                      value={renaming.value}
+                      onChangeText={(v) => setRenaming({ id: s.id, value: v })}
+                      onSubmitEditing={commitRename}
+                      onBlur={commitRename}
+                      autoFocus
+                      selectTextOnFocus
+                      style={{ flex: 1, fontSize: 13.8, color: theme.text, paddingVertical: 0 }}
+                    />
+                  ) : (
+                    <Text numberOfLines={1} style={{
+                      flex: 1, fontSize: 13.8,
+                      color: on ? theme.text : theme.dim,
+                      fontWeight: on ? "600" : "400",
+                    }}>{s.name}</Text>
+                  )}
                 </Pressable>
               );
             })}

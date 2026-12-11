@@ -30,7 +30,7 @@ export function computeWindows(W: number): WindowsLayout {
   if (tablet) {
     const sessionsW = Math.min(340, Math.round(avail * 0.3));
     // 48 = 24 слева (после сессий) + 24 справа; столько остаётся в открытом виде
-    const chatW = Math.max(520, Math.min(900, avail - sessionsW - gap - 48));
+    const chatW = Math.max(360, Math.min(900, avail - sessionsW - gap - 48));
     const baseLeft = Math.round((avail - chatW) / 2);
     const openLeft = sessionsW + gap + 24;
     return {
