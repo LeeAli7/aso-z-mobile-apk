@@ -15,7 +15,6 @@ import {
   Modal,
   Pressable,
   ScrollView,
-  StyleSheet,
   Text,
   TextInput,
   View,
@@ -206,37 +205,200 @@ export function DrawerLineArt({
     return () => clearTimeout(t);
   }, [visible]);
 
-  // ── анимация панели-рейки ────────────────────────────────────────────
-  // Раскрытие 320 мс: иконки 0–110, ширина 0–230 (cubic-in-out), контент с 130.
-  // Закрытие: контент 120, ширина с 60 и 200 мс — сужение читается легче.
+  // ── Планшет: панель в потоке, иконки закреплены ──────────────────────
+  // Иконки НИКОГДА не двигаются и не перерисовываются между состояниями:
+  // меняется только ширина (обрезка справа) и прозрачность подписей.
+  // Поэтому раскрытие читается как «выехали подписи», а не как «моргнули иконки».
   const railW = useSharedValue(collapsed ? 76 : railWidth);
-  const miniOp = useSharedValue(collapsed ? 1 : 0);
-  const fullOp = useSharedValue(collapsed ? 0 : 1);
-  const fullY = useSharedValue(collapsed ? 7 : 0);
+  const labelOp = useSharedValue(collapsed ? 0 : 1);
+  const extraOp = useSharedValue(collapsed ? 0 : 1);
+  const extraY = useSharedValue(collapsed ? 8 : 0);
   const chev = useSharedValue(collapsed ? 0 : 180);
   const curve = REasing.bezier(0.22, 0.68, 0.2, 1);
 
   useEffect(() => {
     if (mode !== "rail") return;
     if (!collapsed) {
-      railW.value = withTiming(railWidth, { duration: 230, easing: curve });
-      miniOp.value = withTiming(0, { duration: 110, easing: REasing.out(REasing.quad) });
-      fullOp.value = withDelay(130, withTiming(1, { duration: 190, easing: REasing.out(REasing.quad) }));
-      fullY.value = withDelay(130, withTiming(0, { duration: 190, easing: curve }));
-      chev.value = withTiming(180, { duration: 230, easing: curve });
+      railW.value = withTiming(railWidth, { duration: 300, easing: curve });
+      labelOp.value = withDelay(90, withTiming(1, { duration: 200, easing: REasing.out(REasing.quad) }));
+      extraOp.value = withDelay(170, withTiming(1, { duration: 190, easing: REasing.out(REasing.quad) }));
+      extraY.value = withDelay(170, withTiming(0, { duration: 190, easing: curve }));
+      chev.value = withTiming(180, { duration: 300, easing: curve });
     } else {
-      fullOp.value = withTiming(0, { duration: 120, easing: REasing.in(REasing.quad) });
-      fullY.value = withTiming(7, { duration: 120, easing: REasing.in(REasing.quad) });
-      railW.value = withDelay(60, withTiming(76, { duration: 200, easing: curve }));
-      miniOp.value = withDelay(140, withTiming(1, { duration: 120, easing: REasing.out(REasing.quad) }));
-      chev.value = withDelay(60, withTiming(0, { duration: 200, easing: curve }));
+      labelOp.value = withTiming(0, { duration: 110, easing: REasing.in(REasing.quad) });
+      extraOp.value = withTiming(0, { duration: 110, easing: REasing.in(REasing.quad) });
+      extraY.value = withTiming(8, { duration: 110 });
+      railW.value = withDelay(90, withTiming(76, { duration: 220, easing: curve }));
+      chev.value = withDelay(90, withTiming(0, { duration: 220, easing: curve }));
     }
   }, [collapsed, railWidth, mode]);
 
   const railStyle = useAnimatedStyle(() => ({ width: railW.value }));
-  const miniStyle = useAnimatedStyle(() => ({ opacity: miniOp.value }));
-  const fullStyle = useAnimatedStyle(() => ({ opacity: fullOp.value, transform: [{ translateY: fullY.value }] }));
+  const capStyle = useAnimatedStyle(() => ({ width: Math.max(44, railW.value - 32) }));
+  const labelStyle = useAnimatedStyle(() => ({ opacity: labelOp.value }));
+  const extraStyle = useAnimatedStyle(() => ({ opacity: extraOp.value, transform: [{ translateY: extraY.value }] }));
   const chevStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${chev.value}deg` }] }));
+
+  const railRow = (icon: any, title: string, onPress: () => void) => (
+    <Pressable
+      key={title}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        height: 50,
+        paddingHorizontal: 16,
+        flexDirection: "row",
+        alignItems: "center",
+        opacity: pressed ? 0.55 : 1,
+      })}
+      accessibilityLabel={title}
+    >
+      <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+        <AppIcon name={icon} color={theme.dim} size={21} />
+      </View>
+      <Reanimated.View style={labelStyle}>
+        <Text style={{ color: theme.text, fontSize: 15, marginLeft: 10 }}>{title}</Text>
+      </Reanimated.View>
+    </Pressable>
+  );
+
+  if (mode === "rail") {
+    return (
+      <Reanimated.View style={[{ backgroundColor: theme.bg, borderRightWidth: 1, borderRightColor: theme.border, overflow: "hidden" }, railStyle]}>
+        {/* знак — на своём месте в обоих состояниях */}
+        <View
+          style={{
+            marginTop: insets.top + 10,
+            marginLeft: 16,
+            height: 26,
+            flexDirection: "row",
+            alignItems: "center",
+          }}
+        >
+          <View style={{ width: 26, height: 26, borderRadius: 8, backgroundColor: theme.text, alignItems: "center", justifyContent: "center" }}>
+            <Text style={{ color: theme.bg, fontSize: 13, fontWeight: "600" }}>A</Text>
+          </View>
+          <Reanimated.View style={labelStyle}>
+            <Text style={{ color: theme.text, fontSize: 14, fontFamily: fonts.sansDemi, marginLeft: 10 }}>Aso</Text>
+          </Reanimated.View>
+        </View>
+
+        {/* новый чат: белая капсула растёт вправо, плюс стоит на месте */}
+        <Pressable onPress={onNewChat} accessibilityLabel={t("newSession")} style={({ pressed }) => ({ marginTop: 16, marginLeft: 16, opacity: pressed ? 0.9 : 1 })}>
+          <Reanimated.View
+            style={[
+              capStyle,
+              { height: 44, borderRadius: 14, backgroundColor: theme.text, flexDirection: "row", alignItems: "center" },
+            ]}
+          >
+            <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+              <AppIcon name="plus" color={theme.bg} size={20} strokeWidth={2.2} />
+            </View>
+            <Reanimated.View style={labelStyle}>
+              <Text numberOfLines={1} style={{ color: theme.bg, fontSize: 15, fontWeight: "600", marginLeft: 2 }}>{t("newSession")}</Text>
+            </Reanimated.View>
+          </Reanimated.View>
+        </Pressable>
+
+        <View style={{ marginTop: 12 }}>
+          {DEPTS.map((d) => railRow(d.icon, d.title, () => onNavigate(d.route)))}
+        </View>
+
+        {/* дальше — только «раскрытая» часть: модель, поиск, чаты */}
+        <Reanimated.View pointerEvents={collapsed ? "none" : "auto"} style={[{ flex: 1, marginTop: 10 }, extraStyle]}>
+          <Pressable
+            onPress={() => setModelsExpanded((v) => !v)}
+            style={({ pressed }) => ({ height: 40, paddingHorizontal: 16, justifyContent: "center", opacity: pressed ? 0.55 : 1 })}
+          >
+            <Text numberOfLines={1} style={{ color: theme.dim, fontSize: 13 }}>
+              {models.length ? "Модель · " + modelName : "Модель не выбрана"}
+            </Text>
+          </Pressable>
+
+          {modelsExpanded
+            ? models.map((m) => {
+                const on = currentModelName === m.modelName;
+                return (
+                  <Pressable
+                    key={m.modelName}
+                    onPress={() => onSelectModel(m)}
+                    style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, height: 40, paddingHorizontal: 16, opacity: pressed ? 0.55 : 1 })}
+                  >
+                    <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: on ? theme.text : "transparent" }} />
+                    <Text numberOfLines={1} style={{ flex: 1, color: on ? theme.text : theme.dim, fontSize: 14 }}>{m.displayName}</Text>
+                  </Pressable>
+                );
+              })
+            : null}
+
+          <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 8, marginHorizontal: 16 }} />
+
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, height: 38 }}>
+            <AppIcon name="search" color={theme.dim} size={18} />
+            <TextInput
+              value={search}
+              onChangeText={onSearchChange}
+              placeholder="Поиск"
+              placeholderTextColor={theme.dim}
+              style={{ flex: 1, fontSize: 14.5, color: theme.text, paddingVertical: 2 }}
+            />
+          </View>
+
+          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 16 }} showsVerticalScrollIndicator={false}>
+            {!listOn
+              ? [186, 232, 154, 208, 172].map((w, i) => (
+                  <View key={i} style={{ height: 40, paddingHorizontal: 16, justifyContent: "center" }}>
+                    <Shimmer w={w} color={theme.card} delay={i * 90} />
+                  </View>
+                ))
+              : [
+                  { key: "chats", title: "", list: sessions },
+                  { key: "cron", title: "Кроны", list: cronSessions },
+                ].map((section) => (
+                  <View key={section.key}>
+                    {!!section.title && !!section.list.length && (
+                      <Text style={{ color: theme.mute, fontSize: 11, fontWeight: "600", letterSpacing: 0.8, textTransform: "uppercase", paddingHorizontal: 16, paddingTop: 12, paddingBottom: 2 }}>
+                        {section.title}
+                      </Text>
+                    )}
+                    {section.list.map((sn) => {
+                      const on = sn.id === activeId;
+                      return (
+                        <Pressable
+                          key={sn.id}
+                          onPress={() => onSelectSession(sn.id)}
+                          onLongPress={(e: any) => {
+                            const ne = e?.nativeEvent ?? {};
+                            onSessionMenu?.(sn, { x: ne.pageX ?? 0, y: ne.pageY ?? 0 });
+                          }}
+                          delayLongPress={320}
+                          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40, paddingHorizontal: 16, opacity: pressed ? 0.55 : 1 })}
+                        >
+                          {!!sn.pinned && <AppIcon name="pin" color={theme.dim} size={13} />}
+                          {!!sn.cron && <AppIcon name="clock" color={theme.mute} size={13} />}
+                          {streaming?.[sn.id] ? <ApertureSpin size={12} color={theme.text} cycle={1080} min={0.14} /> : null}
+                          <Text numberOfLines={1} style={{ flex: 1, color: on ? theme.text : theme.dim, fontSize: 14.5, fontWeight: on ? "600" : "400" }}>
+                            {sn.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ))}
+          </ScrollView>
+        </Reanimated.View>
+
+        <Pressable
+          onPress={onToggleCollapse}
+          style={({ pressed }) => ({ alignSelf: "flex-start", marginLeft: 16, marginBottom: insets.bottom + 8, width: 44, height: 44, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.5 : 1 })}
+          accessibilityLabel={collapsed ? "Развернуть панель" : "Свернуть панель"}
+        >
+          <Reanimated.View style={chevStyle}>
+            <AppIcon name="chevron-right" color={theme.text} size={18} />
+          </Reanimated.View>
+        </Pressable>
+      </Reanimated.View>
+    );
+  }
 
   const panelBody = (
     <>
@@ -372,102 +534,6 @@ export function DrawerLineArt({
 
   // ── Планшет: панель не выезжает, а стоит слева ─────────────────────
   // Свёрнутая — ровно столбец иконок, как просили: ни подписей, ни капсулы.
-  if (mode === "rail") {
-    // Оба слоя живут одновременно: иконки и содержимое не «переключаются», а
-    // перетекают. Ширина, прозрачности и сдвиг — разные кривые (см. useEffect),
-    // поэтому при раскрытии текст не сминается, а при закрытии не мелькает.
-    return (
-      <Reanimated.View
-        style={[
-          {
-            backgroundColor: theme.bg,
-            borderRightWidth: 1,
-            borderRightColor: theme.border,
-            overflow: "hidden",
-          },
-          railStyle,
-        ]}
-      >
-        {/* иконки: гаснут первыми */}
-        <Reanimated.View
-          pointerEvents={collapsed ? "auto" : "none"}
-          style={[
-            StyleSheet.absoluteFill,
-            { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8, alignItems: "center" },
-            miniStyle,
-          ]}
-        >
-          <View style={{ width: 26, height: 26, borderRadius: 8, backgroundColor: theme.text, alignItems: "center", justifyContent: "center" }}>
-            <Text style={{ color: theme.bg, fontSize: 13, fontWeight: "600" }}>A</Text>
-          </View>
-
-          {/* та же белая капсула, что «Новый чат» в раскрытой панели */}
-          <Pressable
-            onPress={onNewChat}
-            style={({ pressed }) => ({
-              width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center",
-              marginTop: 16,
-              backgroundColor: pressed ? theme.dim : theme.text,
-            })}
-            accessibilityLabel={t("newSession")}
-          >
-            <AppIcon name="plus" color={theme.bg} size={20} strokeWidth={2.4} />
-          </Pressable>
-
-          <View style={{ gap: 6, marginTop: 14 }}>
-            {DEPTS.map((d) => (
-              <Pressable
-                key={d.key}
-                onPress={() => onNavigate(d.route)}
-                style={({ pressed }) => ({
-                  width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center",
-                  opacity: pressed ? 0.5 : 1,
-                })}
-                accessibilityLabel={d.title}
-              >
-                <AppIcon name={d.icon} color={theme.dim} size={21} />
-              </Pressable>
-            ))}
-          </View>
-
-          <View style={{ flex: 1 }} />
-
-          <Pressable
-            onPress={onToggleCollapse}
-            style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.5 : 1 })}
-            accessibilityLabel="Развернуть панель"
-          >
-            <Reanimated.View style={chevStyle}>
-              <AppIcon name="chevron-right" color={theme.text} size={18} />
-            </Reanimated.View>
-          </Pressable>
-        </Reanimated.View>
-
-        {/* содержимое панели: появляется с задержкой и всплывает на 7 px */}
-        <Reanimated.View
-          pointerEvents={collapsed ? "none" : "auto"}
-          style={[
-            StyleSheet.absoluteFill,
-            { paddingTop: insets.top + 6, paddingBottom: insets.bottom + 6 },
-            fullStyle,
-          ]}
-        >
-          <Pressable
-            onPress={onToggleCollapse}
-            style={({ pressed }) => ({ height: 34, paddingHorizontal: 22, flexDirection: "row", alignItems: "center", gap: 8, opacity: pressed ? 0.5 : 1 })}
-            accessibilityLabel="Свернуть панель"
-          >
-            <AppIcon name="arrow-left" color={theme.mute} size={15} />
-            <Text style={{ color: theme.mute, fontSize: 12 }}>Свернуть</Text>
-          </Pressable>
-          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
-            {panelBody}
-          </ScrollView>
-        </Reanimated.View>
-      </Reanimated.View>
-    );
-  }
-
   if (!visible && !leaving) return null;
 
   return (

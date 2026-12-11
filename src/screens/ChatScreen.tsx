@@ -350,6 +350,12 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // оставляла пустые поля по бокам.
   const tablet = screenW >= 720;
   const [railCollapsed, setRailCollapsed] = useState(true);
+  // Фактическая ширина чата: на планшете это окно минус панель. Раньше пузыри
+  // считались от ширины экрана и уезжали под панель — текст обрезался справа.
+  // Считаем из двух состояний, а не из onLayout: иначе каждые 16 мс раскрытия
+  // приходил новый layout и весь чат перестраивался — текст дрожал.
+  const railPx = Math.min(420, Math.round(screenW * 0.4));
+  const chatW = tablet ? screenW - (railCollapsed ? 76 : railPx) : screenW;
 
   // Кэш габаритов кнопки: measureInWindow — это round-trip в нативный слой,
   // из-за него окно открывалось на кадр-два позже касания. Меряем на layout.
@@ -2254,7 +2260,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           visible
           collapsed={railCollapsed}
           onToggleCollapse={() => setRailCollapsed((v) => !v)}
-          railWidth={Math.min(420, Math.round(screenW * 0.4))}
+          railWidth={railPx}
           onClose={() => {}}
           theme={theme}
           t={t}
@@ -2280,7 +2286,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           onDelete={deleteSessionById}
         />
       ) : null}
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, overflow: "hidden" }}>
       {/* шапка-минимум (вариант B): бургер + название + новый чат.
           Модель/конфиг/сессии живут в боковой панели. */}
       <View
@@ -2361,7 +2367,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         tasks={bgTasks}
         theme={theme}
         anchor={chipBox}
-        screenW={screenW}
+        screenW={chatW}
         progress={bgProg}
         onClose={closeBg}
         onStopAll={() => {
@@ -2566,6 +2572,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             >
             <MsgRow
               g={g}
+              w={chatW}
               sig={groupSig(g)}
               t={t}
               isLast={index === chainGroups.length - 1}
@@ -2970,7 +2977,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         onClose={() => setModelPickerOpen(false)}
         theme={theme}
         anchor={pillBox}
-        screenW={screenW}
+        screenW={chatW}
         prefs={prefs}
         onPrefs={applyPrefs}
         maxCtx={meta?.ctx}
@@ -3347,14 +3354,15 @@ function fileIconName(name?: string): AppIconName {
 }
 
 
-function Bubble({ msg, theme, t, onCopy, onShare, onEdit, onLongPress, showActions, onOpenDetail, retry }: { msg: Msg; theme: any; t?: (key: any, params?: any) => string; onCopy: () => void; onShare: () => void; onEdit?: () => void; onLongPress?: (e?: any) => void; showActions?: boolean; onOpenDetail?: (m: Msg) => void; retry?: React.ReactNode }) {
+function Bubble({ msg, theme, t, onCopy, onShare, onEdit, onLongPress, showActions, onOpenDetail, retry, w }: { msg: Msg; theme: any; t?: (key: any, params?: any) => string; onCopy: () => void; onShare: () => void; onEdit?: () => void; onLongPress?: (e?: any) => void; showActions?: boolean; onOpenDetail?: (m: Msg) => void; retry?: React.ReactNode; w?: number }) {
   const user = msg.role === "user";
   const align: "flex-end" | "flex-start" = user ? "flex-end" : "flex-start";
   // Kimi: юзер — синяя капсула справа; ассистент — БЕЗ рамки, чистый текст слева
   // Ширина в пикселях, а не в процентах: процент пересчитывается при каждом
   // перестроении списка, и короткое облачко «прыгало» в ширине, когда ниже
   // появлялось новое сообщение. Пиксельная ширина от окна стабильна.
-  const winW = useWindowDimensions().width;
+  const dwW = useWindowDimensions().width;
+  const winW = w && w > 0 ? w : dwW;
   // alignItems для юзера: без него ряд иконок под облачком (132 px) растягивал
   // контейнер, и короткое облачко получало пустое место слева. После отправки
   // следующего сообщения иконки уезжали — облачко «схлопывалось» в ширине.
@@ -3517,7 +3525,7 @@ function groupSig(g: any): string {
  */
 const MsgRow = React.memo(
   function MsgRow({
-    g, isLast, theme, onDetail, onChain, onCopy, onShare, onEdit, onLongPress, onRetry, t,
+    g, isLast, theme, onDetail, onChain, onCopy, onShare, onEdit, onLongPress, onRetry, t, w,
   }: {
     g: any; sig: string; isLast: boolean; theme: any; t: (key: any, params?: any) => string;
     onDetail: (m: Msg) => void;
@@ -3525,6 +3533,8 @@ const MsgRow = React.memo(
     onCopy: (m: Msg) => void; onShare: (m: Msg) => void;
     onEdit: (m: Msg) => void; onLongPress: (m: Msg, x?: number, y?: number) => void;
     onRetry?: (m: Msg) => void;
+    /** ширина ленты: на планшете уже окна */
+    w?: number;
   }) {
     if (g.kind === "chain") {
       // В ленте от хода остаётся ОДНА строка состояния — её и нажимают.
@@ -3577,6 +3587,7 @@ const MsgRow = React.memo(
     const bubble = (
       <Bubble
         msg={msg}
+        w={w}
         theme={theme}
         t={t}
         onCopy={() => onCopy(msg)}
@@ -3592,7 +3603,7 @@ const MsgRow = React.memo(
     // давала лишнюю ширину контейнеру и отрывала кнопку от коротких сообщений.
     return bubble;
   },
-  (a, b) => a.sig === b.sig && a.isLast === b.isLast && a.theme === b.theme,
+  (a, b) => a.sig === b.sig && a.isLast === b.isLast && a.theme === b.theme && a.w === b.w,
 );
 
 /**
