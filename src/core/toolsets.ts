@@ -26,7 +26,7 @@ export const TOOLSETS: ToolsetDef[] = [
   { name: "memory", description: "Память агента", tools: T("memory", "memory_snapshot", "rename_session"), defaultOn: true },
   { name: "todo", description: "Задачи агента", tools: T("todo"), defaultOn: true },
   { name: "skills", description: "Навыки: просмотр/управление", tools: T("skill_view", "skill_manage"), defaultOn: true },
-  { name: "web", description: "Веб-поиск", tools: T("web_search"), defaultOn: true },
+  { name: "web", description: "Веб-поиск и погода", tools: T("web_search", "weather"), defaultOn: true },
   { name: "delegation", description: "Субагенты", tools: T("delegate_task"), defaultOn: true },
   { name: "session_search", description: "Поиск по прошлым диалогам", tools: T("session_search"), defaultOn: false },
   { name: "mcp", description: "MCP-серверы: инструменты и вызовы", tools: T("mcp"), defaultOn: true },

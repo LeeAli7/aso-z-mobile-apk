@@ -78,8 +78,15 @@ export async function webSearch(query: string): Promise<{ ok: boolean; results: 
       }
     }
 
+    // DuckDuckGo на «умных» запросах отдаёт 202 с заглушкой антибота:
+    // страница пустая, но HTTP-то 200 — раньше это выглядело как «ничего
+    // не нашли», и модель начинала сочинять. Идём в Bing RSS.
     if (results.length === 0) {
-      return { ok: false, results: [], error: "поиск не вернул результатов" };
+      results.push(...(await bingSearch(q)));
+    }
+
+    if (results.length === 0) {
+      return { ok: false, results: [], error: "поиск не вернул результатов (DDG и Bing пусты)" };
     }
 
     // Блок-лист сайтов из настроек: фильтруем выдачу, чтобы агент не ходил
@@ -97,6 +104,47 @@ export async function webSearch(query: string): Promise<{ ok: boolean; results: 
   } catch (e: any) {
     return { ok: false, results: [], error: String(e?.message || e) };
   }
+}
+
+/** Резервный поиск: Bing отдаёт результаты обычным RSS, без ключей и без
+ *  антибота. Разбираем <item> — title/link/description. */
+async function bingSearch(q: string): Promise<SearchResult[]> {
+  const out: SearchResult[] = [];
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20_000);
+    const resp = await fetch(
+      `https://www.bing.com/search?q=${encodeURIComponent(q)}&format=rss&setlang=ru`,
+      {
+        signal: ctrl.signal,
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
+          Accept: "application/rss+xml, text/xml, */*",
+        },
+      },
+    );
+    clearTimeout(timer);
+    if (!resp.ok) return out;
+    const xml = await resp.text();
+    const re = /<item>([\s\S]*?)<\/item>/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(xml)) && out.length < MAX_RESULTS) {
+      const item = m[1];
+      const title = item.match(/<title>([\s\S]*?)<\/title>/);
+      const link = item.match(/<link>([\s\S]*?)<\/link>/);
+      const desc = item.match(/<description>([\s\S]*?)<\/description>/);
+      if (!link) continue;
+      out.push({
+        title: stripHtml((title?.[1] ?? "").replace(/<!\[CDATA\[|\]\]>/g, "")).slice(0, 200),
+        url: stripHtml(link[1]).slice(0, 500),
+        snippet: stripHtml((desc?.[1] ?? "").replace(/<!\[CDATA\[|\]\]>/g, "")).slice(0, 400),
+      });
+    }
+  } catch {
+    // тихо: основной путь уже отработал, резерв — необязательный
+  }
+  return out;
 }
 
 function stripHtml(s: string): string {

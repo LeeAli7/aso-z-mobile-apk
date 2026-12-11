@@ -745,6 +745,76 @@ registerTool({
   },
 });
 
+/* ── Тул: погода ────────────────────────────────────────────────────────── */
+
+/** WMO-коды open-meteo → по-русски. */
+const WMO: Record<number, string> = {
+  0: "ясно", 1: "в основном ясно", 2: "переменная облачность", 3: "пасмурно",
+  45: "туман", 48: "изморозь", 51: "лёгкая морось", 53: "морось", 55: "сильная морось",
+  56: "ледяная морось", 57: "сильная ледяная морось", 61: "небольшой дождь", 63: "дождь",
+  65: "сильный дождь", 66: "ледяной дождь", 67: "сильный ледяной дождь",
+  71: "небольшой снег", 73: "снег", 75: "сильный снег", 77: "снежная крупа",
+  80: "ливни", 81: "сильные ливни", 82: "очень сильные ливни",
+  85: "снегопады", 86: "сильные снегопады", 95: "гроза", 96: "гроза с градом", 99: "сильная гроза с градом",
+};
+
+registerTool({
+  name: "weather",
+  description:
+    "Погода сейчас и прогноз по городу (open-meteo, без ключей). " +
+    "Используй вместо поиска, когда спрашивают про погоду/температуру/дождь: " +
+    "вернёт текущую температуру, ощущаемую, влажность, ветер и прогноз по дням.",
+  parameters: {
+    type: "object",
+    properties: {
+      city: { type: "string", description: "Город, например «Москва» или «Saint Petersburg»" },
+      days: { type: "number", description: "Сколько дней прогноза (1–7), по умолчанию 3" },
+    },
+    required: ["city"],
+  },
+  handler: async (args): Promise<string> => {
+    const city = String(args.city ?? "").trim();
+    if (!city) return "ошибка: пустой город";
+    const days = Math.max(1, Math.min(7, Number(args.days) || 3));
+    try {
+      const g = await fetch(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=ru&format=json`,
+      );
+      const gj: any = await g.json();
+      const place = gj?.results?.[0];
+      if (!place) return `город «${city}» не найден`;
+      const f = await fetch(
+        `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}` +
+          `&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,wind_speed_10m,weather_code` +
+          `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
+          `&timezone=auto&forecast_days=${days}`,
+      );
+      const w: any = await f.json();
+      const cur = w?.current;
+      if (!cur) return "сервис погоды не ответил";
+      const where = [place.name, place.country].filter(Boolean).join(", ");
+      const lines: string[] = [];
+      lines.push(
+        `${where} — сейчас ${Math.round(cur.temperature_2m)}°, ощущается ${Math.round(cur.apparent_temperature)}°, ` +
+          `${WMO[cur.weather_code] ?? "код " + cur.weather_code}, влажность ${cur.relative_humidity_2m}%, ` +
+          `ветер ${Math.round(cur.wind_speed_10m)} км/ч, осадки ${cur.precipitation} мм (${cur.time})`,
+      );
+      const d = w?.daily;
+      if (d?.time) {
+        for (let i = 0; i < d.time.length; i++) {
+          lines.push(
+            `${d.time[i]}: ${Math.round(d.temperature_2m_max[i])}…${Math.round(d.temperature_2m_min[i])}°, ` +
+              `${WMO[d.weather_code[i]] ?? "код " + d.weather_code[i]}, осадки ${d.precipitation_probability_max[i]}%`,
+          );
+        }
+      }
+      return lines.join("\n");
+    } catch (e: any) {
+      return `ошибка погоды: ${String(e?.message || e)}`;
+    }
+  },
+});
+
 /* ── Тул: веб-поиск ─────────────────────────────────────────────────────── */
 
 registerTool({
