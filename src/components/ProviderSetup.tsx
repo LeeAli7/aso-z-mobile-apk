@@ -167,9 +167,7 @@ export function ProviderSetup({
                   onPress={() => choose(p)}
                   style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 13, paddingVertical: 11, opacity: pressed ? 0.55 : 1 })}
                 >
-                  <View style={{ width: 34, height: 34, borderRadius: 11, backgroundColor: theme.surface2, alignItems: "center", justifyContent: "center" }}>
-                    <ProviderLogo id={p.id} size={19} color={theme.text} />
-                  </View>
+                  <ProviderLogo id={p.id} size={22} color={theme.text} />
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                       <Text numberOfLines={1} style={{ color: theme.text, fontSize: 14 }}>{p.name}</Text>
@@ -189,7 +187,7 @@ export function ProviderSetup({
             ))}
 
             <Pressable onPress={() => choose(null)} style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 13, paddingVertical: 13, marginTop: 6, opacity: pressed ? 0.55 : 1 })}>
-              <View style={{ width: 34, height: 34, borderRadius: 11, borderWidth: 1, borderColor: theme.border, alignItems: "center", justifyContent: "center" }}>
+              <View style={{ width: 22, alignItems: "center" }}>
                 <AppIcon name="plus" size={16} color={theme.dim} />
               </View>
               <View style={{ flex: 1 }}>
@@ -211,8 +209,8 @@ export function ProviderSetup({
             </Pressable>
 
             <View style={{ flexDirection: "row", alignItems: "center", gap: 13, marginBottom: 18 }}>
-              <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: theme.surface2, alignItems: "center", justifyContent: "center" }}>
-                <ProviderLogo id={preset.id} size={26} color={theme.text} />
+              <View style={{ width: 30, alignItems: "center" }}>
+                <ProviderLogo id={preset.id} size={28} color={theme.text} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={{ color: theme.text, fontSize: 16 }}>{preset.name}</Text>
