@@ -40,6 +40,7 @@ import { LoaderLab } from "./src/screens/LoaderLab";
 import { Rail } from "./src/components/Rail";
 import { SessionsWindow } from "./src/components/SessionsWindow";
 import { computeWindows } from "./src/layout/windows";
+import { WinProvider } from "./src/layout/winCtx";
 
 /**
  * Проверка доступа к хранилищу при каждом запуске приложения (п.3).
@@ -135,18 +136,15 @@ function RootNav() {
     [shift],
   );
 
+  // Планшет: окно стоит на месте (travel 0), телефон: уезжает за сессиями.
   const chatStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: L.baseLeft + L.travel * p.value }],
+    transform: [{ translateX: L.travel * p.value }],
   }));
-  // Окно сессий выезжает из-под окна чата: правый край всегда приклеен к его
-  // левой кромке, а видимая ширина растёт. Так ничего не просвечивает в зазор.
-  const sessionBoxStyle = useAnimatedStyle(() => {
-    const w = L.sessionsW * p.value;
-    return {
-      width: w,
-      left: L.baseLeft + L.travel * p.value - L.gap - w,
-    };
-  });
+  // Окно сессий лежит поверх левой части окна чата и выезжает из-за края:
+  // на закрытом состоянии оно за кадром, в открытом — вплотную к рельсе.
+  const sessionBoxStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: -(1 - p.value) * (L.sessionsW + L.gap) }],
+  }));
 
   const navTheme = {
     ...(theme.name === "dark" ? DarkTheme : DefaultTheme),
@@ -187,6 +185,20 @@ function RootNav() {
     go("Main");
   };
 
+  // Телефон — всё как было: одно окно чата на весь экран и шторка внутри него.
+  // Окна, рельса и живой край — только планшет.
+  if (!L.tablet) {
+    return (
+      <NavigationContainer
+        theme={navTheme}
+        ref={navRef}
+        onStateChange={() => setRoute(navRef.getCurrentRoute()?.name ?? "Main")}
+      >
+        {stack}
+      </NavigationContainer>
+    );
+  }
+
   return (
     <NavigationContainer
       theme={navTheme}
@@ -199,11 +211,21 @@ function RootNav() {
         <View style={{ flex: 1, overflow: "hidden" }}>
           <Animated.View
             style={[
-              { position: "absolute", top: 8, bottom: 8, overflow: "hidden", borderRadius: 22 },
+              {
+                position: "absolute",
+                top: L.pad, bottom: L.pad,
+                left: L.baseLeft,
+                width: L.sessionsW,
+                borderRadius: 22,
+                zIndex: 3,
+                elevation: 8,
+                shadowColor: "#000", shadowOpacity: 0.4, shadowRadius: 20,
+                shadowOffset: { width: 6, height: 0 },
+              },
               sessionBoxStyle,
             ]}
           >
-            <View style={{ flex: 1, width: L.sessionsW, marginLeft: "auto" }}>
+            <View style={{ flex: 1, width: L.sessionsW }}>
               <View
                 style={{
                   flex: 1,
@@ -223,9 +245,9 @@ function RootNav() {
             style={[
               {
                 position: "absolute",
-                top: 8,
-                bottom: 8,
-                left: 0,
+                top: L.pad,
+                bottom: L.pad,
+                left: L.baseLeft,
                 width: L.chatW,
                 borderRadius: 22,
                 overflow: "hidden",
@@ -242,7 +264,7 @@ function RootNav() {
               chatStyle,
             ]}
           >
-            {stack}
+            <WinProvider value={p}>{stack}</WinProvider>
 
             {/* живой край: тянем вправо — открываются сессии, влево — прячутся */}
             <GestureDetector gesture={drag}>
