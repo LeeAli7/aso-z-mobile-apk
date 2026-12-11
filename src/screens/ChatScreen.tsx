@@ -2274,42 +2274,33 @@ export function ChatScreen({ navigation }: { navigation: any }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: tablet ? "transparent" : theme.bg }}>
-      {/* Тень — отдельным слоем: на Android elevation ломает обрезку углов,
-          поэтому окно чата остаётся без elevation и честно скругляется. */}
-      {!tablet ? (
-        <Reanimated.View
-          pointerEvents="none"
-          style={[
-            {
-              position: "absolute",
-              top: 0,
-              bottom: 0,
-              left: 0,
-              width: chatW,
-              borderRadius: 26,
-              backgroundColor: theme.bg,
-              elevation: 16,
-            },
-            drawerStyle,
-          ]}
-        />
-      ) : null}
+      {/* Маска окна без transform: android скругляет углы только у
+          нетрансформированного вида. Внутри — слой, который уезжает. */}
+      <View
+        style={{
+          position: "absolute",
+          top: 0,
+          bottom: 0,
+          left: 0,
+          right: 0,
+          zIndex: 20,
+          borderRadius: tablet ? 0 : 26,
+          overflow: "hidden",
+          backgroundColor: "transparent",
+        }}
+      >
       <Reanimated.View
         style={[
           {
             flex: 1,
-            width: chatW,
-            alignSelf: tablet ? "center" : "flex-start",
-            zIndex: 20,
-            backgroundColor: "transparent",
+            width: tablet ? chatW : undefined,
+            alignSelf: tablet ? "center" : "stretch",
+            backgroundColor: theme.bg,
           },
           colStyle,
           drawerStyle,
         ]}
       >
-      {/* Скругление и обрезка — на вложенном слое БЕЗ transform: android
-          не обрезает углы у трансформированного вида. */}
-      <View style={{ flex: 1, overflow: "hidden", backgroundColor: tablet ? "transparent" : theme.bg, borderRadius: tablet ? 0 : 26 }}>
       {/* Тап по уехавшему окну закрывает панель: затемнения нет, окно само ушло. */}
       {/* Закрытие панели тапом по чату — но капсулу ввода не перекрываем:
           иначе первый тап по полю только закрывает панель, а клавиатура
@@ -3251,8 +3242,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           </>
         )}
       </Sheet>
-      </View>
       </Reanimated.View>
+      </View>
 
       {/* Шторка телефона: перо, отделы, поиск и сессии — всё как было. */}
       {tablet ? null : (

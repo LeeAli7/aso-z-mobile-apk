@@ -2,57 +2,19 @@
  * Окно сессий — отдельное окно слева от чата. Внутри свои «Новый чат» и поиск,
  * поэтому в рельсе кнопка плюса больше не нужна, когда окно открыто.
  */
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import Animated, {
-  Easing as REasing,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon } from "../design-system/components/AppIcon";
+import { ApertureSpin } from "../design-system/components/ApertureMark";
+import { SearchFab } from "./SearchFab";
 import { useApp } from "../store/AppStore";
-
-/** Живая сессия: точка дышит, пока агент работает. */
-function LiveDot({ color }: { color: string }) {
-  const v = useSharedValue(0);
-  useEffect(() => {
-    v.value = withRepeat(withTiming(1, { duration: 900, easing: REasing.inOut(REasing.ease) }), -1, true);
-  }, []);
-  const st = useAnimatedStyle(() => ({
-    opacity: 0.3 + 0.7 * v.value,
-    transform: [{ scale: 0.75 + 0.4 * v.value }],
-  }));
-  return <Animated.View style={[{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }, st]} />;
-}
 
 export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
   const { theme, state, t, newSession, setActive, dispatch, deleteSession } = useApp();
   const insets = useSafeAreaInsets();
   const [q, setQ] = useState("");
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
-  // Поиск — белый кружок снизу, который раскрывается в поле (как выбор модели).
-  const [boxW, setBoxW] = useState(0);
-  const [searchOn, setSearchOn] = useState(false);
-  const morph = useSharedValue(0);
-  const inputRef = useRef<TextInput | null>(null);
-  const fieldStyle = useAnimatedStyle(() => ({
-    width: 44 + (Math.max(44, boxW - 32) - 44) * morph.value,
-  }));
-  const openSearch = () => {
-    setSearchOn(true);
-    morph.value = withTiming(1, { duration: 240, easing: REasing.bezier(0.22, 0.68, 0.2, 1) });
-    requestAnimationFrame(() => inputRef.current?.focus());
-  };
-  const closeSearch = () => {
-    setQ("");
-    morph.value = withTiming(0, { duration: 200, easing: REasing.bezier(0.4, 0, 1, 1) });
-    setSearchOn(false);
-    inputRef.current?.blur();
-  };
-
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
     return [...state.sessions]
@@ -62,6 +24,8 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
       })
       .filter((x) => !s || x.name.toLowerCase().includes(s));
   }, [state.sessions, q]);
+
+  const [boxW, setBoxW] = useState(0);
 
   const chats = list.filter((s) => !s.cron);
   const crons = list.filter((s) => !!s.cron);
@@ -120,7 +84,9 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
             )}
             {sec.rows.map((s) => {
               const on = s.id === state.activeSessionId;
-              const live = !!(s.messages[s.messages.length - 1] as any)?.streaming;
+              // агент мог дописать несколько сообщений за ход: смотрим не только
+              // последнее, иначе спиннер пропадал между шагами
+              const live = s.messages.slice(-4).some((m) => !!(m as any)?.streaming);
               return (
                 <Pressable
                   key={s.id}
@@ -135,7 +101,7 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
                   })}
                 >
                   {!!s.pinned && <AppIcon name="pin" color={theme.dim} size={13} />}
-                  {live && <LiveDot color={theme.text} />}
+                  {live && <ApertureSpin size={13} color={theme.text} cycle={1080} min={0.14} />}
                   {renaming?.id === s.id ? (
                     <TextInput
                       value={renaming.value}
@@ -160,45 +126,7 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
         ))}
       </ScrollView>
 
-      <Animated.View
-        style={[
-          {
-            position: "absolute",
-            left: 16,
-            bottom: 14 + insets.bottom * 0,
-            height: 44,
-            borderRadius: 22,
-            backgroundColor: theme.text,
-            flexDirection: "row",
-            alignItems: "center",
-            overflow: "hidden",
-            shadowColor: "#000",
-            shadowOpacity: 0.3,
-            shadowRadius: 12,
-            shadowOffset: { width: 0, height: 4 },
-            elevation: 6,
-          },
-          fieldStyle,
-        ]}
-      >
-        <Pressable
-          onPress={searchOn ? closeSearch : openSearch}
-          style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-          accessibilityLabel={searchOn ? "Закрыть поиск" : "Поиск по сессиям"}
-        >
-          <AppIcon name={searchOn ? "close" : "search"} color={theme.bg} size={19} strokeWidth={2.1} />
-        </Pressable>
-        {searchOn ? (
-          <TextInput
-            ref={inputRef}
-            value={q}
-            onChangeText={setQ}
-            placeholder="Название сессии"
-            placeholderTextColor="rgba(8,8,10,0.45)"
-            style={{ flex: 1, fontSize: 14.5, color: theme.bg, paddingRight: 14, paddingVertical: 0 }}
-          />
-        ) : null}
-      </Animated.View>
+      <SearchFab boxW={boxW} value={q} onChange={setQ} />
     </View>
   );
 }

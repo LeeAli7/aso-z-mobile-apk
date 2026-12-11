@@ -47,7 +47,7 @@ export function computeWindows(W: number): WindowsLayout {
       pad,
       baseLeft: pad,
       travel: 0,
-      colShift: (sessionsW + gap) / 2,
+      colShift: 0,
       columnW: Math.max(360, Math.min(760, openW - 48)),
     };
   }

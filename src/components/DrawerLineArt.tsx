@@ -28,6 +28,7 @@ import Reanimated, {
   withTiming,
 } from "react-native-reanimated";
 import { ApertureSpin } from "../design-system/components/ApertureMark";
+import { SearchFab } from "./SearchFab";
 import { Shimmer } from "./Shimmer";
 import { AppIcon, AppIconName } from "../design-system/components/AppIcon";
 import { ModelInfo } from "../core/gateway";
@@ -464,18 +465,6 @@ export function DrawerLineArt({
 
             <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 14, marginHorizontal: 22 }} />
 
-            {/* Поиск */}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 22, paddingVertical: 10 }}>
-              <AppIcon name="search" color={theme.dim} size={20} />
-              <TextInput
-                value={search}
-                onChangeText={onSearchChange}
-                placeholder="Поиск"
-                placeholderTextColor={theme.dim}
-                style={{ flex: 1, fontSize: 16, color: theme.text, paddingVertical: 4 }}
-              />
-            </View>
-
             {!listOn ? (
               <View style={{ paddingTop: 14 }}>
                 {[186, 232, 154, 208, 172].map((w, i) => (
@@ -541,7 +530,20 @@ export function DrawerLineArt({
       pointerEvents={visible || leaving ? "auto" : "none"}
       style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, elevation: 8 }}
     >
-        {/* затемнения нет: панель — это фон, а окно чата уезжает вправо */}
+        {/* Панель — это фон под всем экраном: когда окно чата уезжает
+            вправо, его скруглённые углы читаются именно на этой поверхности. */}
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: theme.surface,
+            opacity: backdropOpacity,
+          }}
+        />
         <Animated.View
           pointerEvents={visible ? "auto" : "none"}
           style={{
@@ -560,7 +562,8 @@ export function DrawerLineArt({
             transform: [{ translateX: slide }],
           }}
         >
-          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>{panelBody}</ScrollView>
+          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 96 }}>{panelBody}</ScrollView>
+          <SearchFab boxW={WIDTH} value={search} onChange={onSearchChange} bottom={insets.bottom + 14} />
         </Animated.View>
     </View>
   );

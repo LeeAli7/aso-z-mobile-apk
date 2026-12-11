@@ -161,19 +161,16 @@ function RootNav() {
   }));
   const heroLabelStyle = useAnimatedStyle(() => {
     const t = Math.min(1, Math.max(0, (p.value - 0.45) / 0.35));
-    return { opacity: t, marginLeft: 8 * t, transform: [{ translateY: 4 * (1 - t) }] };
+    return { opacity: t, width: 104 * t, marginLeft: 8 * t, transform: [{ translateY: 4 * (1 - t) }] };
   });
 
   const gripStyle = useAnimatedStyle(() => ({
     left: L.baseLeft + (L.sessionsW + L.gap) * p.value - 9,
   }));
-  // Рамка окна чата: при открытых сессиях она сужается, но это пустой фон —
-  // текст внутри живёт в колонке постоянной ширины и только сдвигается.
-  const frameStyle = useAnimatedStyle(() => ({
+  // Окно чата: левый край едет, ширина меняется сама (left + right).
+  // Содержимое — колонка постоянной ширины, поэтому текст не рефлоуится.
+  const winLeftStyle = useAnimatedStyle(() => ({
     left: L.baseLeft + (L.sessionsW + L.gap) * p.value,
-  }));
-  const chatStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: L.travel * p.value }],
   }));
   // Окно сессий лежит поверх левой части окна чата и выезжает из-за края:
   // на закрытом состоянии оно за кадром, в открытом — вплотную к рельсе.
@@ -260,7 +257,7 @@ function RootNav() {
               })}
             >
               <AppIcon name="plus" color={theme.bg} size={19} strokeWidth={2.2} />
-              <Animated.Text numberOfLines={1} style={[{ color: theme.bg, fontSize: 14.5, fontWeight: "600" }, heroLabelStyle]}>
+              <Animated.Text numberOfLines={1} style={[{ color: theme.bg, fontSize: 14.5, fontWeight: "600", overflow: "hidden" }, heroLabelStyle]}>
                 Новая сессия
               </Animated.Text>
             </Pressable>
@@ -300,7 +297,6 @@ function RootNav() {
             </View>
           </Animated.View>
 
-          {/* рамка окна — отдельный фон: меняется только её левый край */}
           <Animated.View
             style={[
               {
@@ -312,31 +308,15 @@ function RootNav() {
                 backgroundColor: theme.bg,
                 borderWidth: 1,
                 borderColor: theme.border,
-                zIndex: 1,
+                overflow: "hidden",
+                zIndex: 2,
                 elevation: 6,
                 shadowColor: "#000",
                 shadowOpacity: 0.35,
                 shadowRadius: 18,
-                shadowOffset: { width: 0, height: 6 },
+                shadowOffset: { width: 6, height: 0 },
               },
-              frameStyle,
-            ]}
-          />
-
-          <Animated.View
-            style={[
-              {
-                position: "absolute",
-                top: L.pad,
-                bottom: L.pad,
-                left: L.baseLeft,
-                width: L.chatW,
-                borderRadius: 22,
-                overflow: "hidden",
-                backgroundColor: "transparent",
-                zIndex: 2,
-              },
-              chatStyle,
+              winLeftStyle,
             ]}
           >
             <WinProvider value={p}>{stack}</WinProvider>
