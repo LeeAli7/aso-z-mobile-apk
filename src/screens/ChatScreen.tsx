@@ -162,6 +162,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
 
   const [text, setText] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // Телефон: панель — задний план, окно чата уезжает вправо и открывает её.
+  const drawerShift = useRef(new Animated.Value(0)).current;
   const [search, setSearch] = useState("");
   // Стриминг — per-session: каждая сессия отвечает независимо, переключение
   // на другую сессию не блокирует и не рвёт текущий ответ.
@@ -349,13 +351,40 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // планшеты в портрете (TECNO PAD, iPad mini), где телефонная раскладка
   // оставляла пустые поля по бокам.
   const tablet = screenW >= 720;
+
+  useEffect(() => {
+    Animated.timing(drawerShift, {
+      toValue: !tablet && drawerOpen ? 320 : 0,
+      duration: 300,
+      easing: Easing.bezier(0.22, 0.68, 0.2, 1),
+      useNativeDriver: true,
+    }).start();
+  }, [drawerOpen, tablet]);
   const [railCollapsed, setRailCollapsed] = useState(true);
   // Фактическая ширина чата: на планшете это окно минус панель. Раньше пузыри
   // считались от ширины экрана и уезжали под панель — текст обрезался справа.
   // Считаем из двух состояний, а не из onLayout: иначе каждые 16 мс раскрытия
   // приходил новый layout и весь чат перестраивался — текст дрожал.
-  const railPx = Math.min(420, Math.round(screenW * 0.4));
-  const chatW = tablet ? screenW - (railCollapsed ? 76 : railPx) : screenW;
+  // Ширина окна, в котором живёт чат. Меряем onLayout-ом с задержкой:
+  // при перетаскивании ручки панели layout приходит каждые 16 мс, и без
+  // паузы весь список сообщений пересобирался — текст дёргался.
+  const [chatW, setChatW] = useState(Math.round(screenW));
+  const chatWTimer = useRef<any>(null);
+  const onChatLayout = useCallback((e: any) => {
+    const w = Math.round(e.nativeEvent.layout.width);
+    if (chatWTimer.current) clearTimeout(chatWTimer.current);
+    chatWTimer.current = setTimeout(() => {
+      setChatW((prev) => {
+        if (Math.abs(prev - w) <= 1) return prev;
+        // окно открытого выбора модели привязано к ширине — закрываем его,
+        // иначе оно прыгает вслед за анимацией панели
+        setModelPickerOpen(false);
+        setAttachOpen(false);
+        setBgOpen(false);
+        return w;
+      });
+    }, 120);
+  }, []);
 
   // Кэш габаритов кнопки: measureInWindow — это round-trip в нативный слой,
   // из-за него окно открывалось на кадр-два позже касания. Меряем на layout.
@@ -2253,40 +2282,23 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     return groups;
   }, [active?.messages]);
   return (
-    <View style={{ flex: 1, flexDirection: tablet ? "row" : "column", backgroundColor: theme.bg }}>
-      {tablet ? (
-        <DrawerLineArt
-          mode="rail"
-          visible
-          collapsed={railCollapsed}
-          onToggleCollapse={() => setRailCollapsed((v) => !v)}
-          railWidth={railPx}
-          onClose={() => {}}
-          theme={theme}
-          t={t}
-          models={allModels}
-          currentModelName={model?.modelName}
-          modelName={modelName}
-          onSelectModel={(m) => switchModel(m)}
-          onNewChat={handleNewSession}
-          onNavigate={openDrawerRoute}
-          sessions={chatSessions}
-          streaming={liveSessions}
-          cronSessions={cronSessions}
-          onSessionMenu={(s: Session, p?: { x: number; y: number }) => { setSessionMenuPoint(p ?? null); setSessionMenuTarget(s); }}
-          onPin={(s) => {
-            dispatch({ type: "UPDATE_SESSION", sessionId: s.id, patch: { pinned: !s.pinned } });
-            showToast("ok", s.pinned ? "Откреплено" : "Закреплено");
-          }}
-          activeId={active?.id ?? null}
-          onSelectSession={openDrawerSession}
-          search={search}
-          onSearchChange={setSearch}
-          onRename={renameSessionById}
-          onDelete={deleteSessionById}
-        />
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <Animated.View
+        style={{
+          flex: 1,
+          overflow: "hidden",
+          zIndex: 20,
+          elevation: 20,
+          backgroundColor: theme.bg,
+          borderRadius: drawerOpen && !tablet ? 22 : 0,
+          transform: [{ translateX: drawerShift }],
+        }}
+        onLayout={onChatLayout}
+      >
+      {/* панель больше не затемняет экран: тап по уехавшему окну закрывает её */}
+      {drawerOpen && !tablet ? (
+        <Pressable style={{ ...StyleSheet.absoluteFill, zIndex: 40 }} onPress={() => setDrawerOpen(false)} />
       ) : null}
-      <View style={{ flex: 1, overflow: "hidden" }}>
       {/* шапка-минимум (вариант B): бургер + название + новый чат.
           Модель/конфиг/сессии живут в боковой панели. */}
       <View
@@ -3250,7 +3262,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           </>
         )}
       </Sheet>
-      </View>
+      </Animated.View>
     </View>
   );
 }

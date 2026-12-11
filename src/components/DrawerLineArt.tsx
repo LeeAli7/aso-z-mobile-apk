@@ -539,11 +539,9 @@ export function DrawerLineArt({
   return (
     <View
       pointerEvents={visible || leaving ? "auto" : "none"}
-      style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 90, elevation: 24 }}
+      style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, elevation: 8 }}
     >
-        <Animated.View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: theme.scrim, opacity: backdropOpacity.interpolate({ inputRange: [0, 1], outputRange: [0, theme.name === "dark" ? 0.72 : 0.28] }) }}>
-          <Pressable style={{ flex: 1 }} onPress={animateClose} accessibilityLabel="Закрыть" />
-        </Animated.View>
+        {/* затемнения нет: панель — это фон, а окно чата уезжает вправо */}
         <Animated.View
           pointerEvents={visible ? "auto" : "none"}
           style={{

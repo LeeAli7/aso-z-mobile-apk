@@ -3,12 +3,13 @@
  * Всё в стиле Kimi: тёмный #0D0D0D, капсулы, Geist Mono, без эмодзи.
  */
 import React, { useEffect, useState } from "react";
-import { Platform, PermissionsAndroid } from "react-native";
+import { Platform, PermissionsAndroid, View, useWindowDimensions } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
 import { useFonts } from "expo-font";
-import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { NavigationContainer, DefaultTheme, DarkTheme } from "@react-navigation/native";
+import { GestureHandlerRootView, GestureDetector, Gesture } from "react-native-gesture-handler";
+import Animated, { useSharedValue, useAnimatedStyle, withTiming, runOnJS, Easing as REasing } from "react-native-reanimated";
+import { NavigationContainer, DefaultTheme, DarkTheme, createNavigationContainerRef } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -30,6 +31,7 @@ import { ToastHost, showToast } from "./src/design-system/components/Toast";
 import { ErrorBannerHost } from "./src/components/ErrorBanner";
 import { BootSplash } from "./src/components/loaders/BootSplash";
 import { LoaderLab } from "./src/screens/LoaderLab";
+import { SidePanel } from "./src/components/SidePanel";
 
 /**
  * Проверка доступа к хранилищу при каждом запуске приложения (п.3).
@@ -66,8 +68,54 @@ async function ensureStoragePermission(): Promise<void> {
 
 const Stack = createNativeStackNavigator();
 
+const navRef = createNavigationContainerRef<any>();
+
+/**
+ * Планшет: панель — задний план, экран приложения — окно поверх него.
+ * Чатов, настроек и остальных экранов касается только окно; панель
+ * не уезжает и не пересоздаётся, поэтому «вкладка Чаты» — это просто Main.
+ */
 function RootNav() {
   const { theme } = useApp();
+  const { width: W } = useWindowDimensions();
+  const tablet = W >= 720;
+  const railMax = Math.min(320, Math.round(W * 0.34));
+  const insetsWindow = 8;
+
+  const [collapsed, setCollapsed] = useState(true);
+  const [route, setRoute] = useState("Main");
+
+  const pw = useSharedValue(76);
+  const prog = useSharedValue(0);
+  const startW = useSharedValue(76);
+  const curve = REasing.bezier(0.22, 0.68, 0.2, 1);
+
+  useEffect(() => {
+    if (!tablet) return;
+    pw.value = withTiming(collapsed ? 76 : railMax, { duration: 300, easing: curve });
+    prog.value = withTiming(collapsed ? 0 : 1, { duration: 240 });
+  }, [collapsed, railMax, tablet]);
+
+  const panelStyle = useAnimatedStyle(() => ({ width: pw.value }));
+  const gripStyle = useAnimatedStyle(() => ({ opacity: 0.35 + prog.value * 0.4 }));
+
+  // Ручка окна: тянем влево — панель раскрывается, вправо — сворачивается.
+  const drag = Gesture.Pan()
+    .onStart(() => {
+      startW.value = pw.value;
+    })
+    .onUpdate((e) => {
+      const next = Math.min(railMax, Math.max(76, startW.value - e.translationX));
+      pw.value = next;
+      prog.value = (next - 76) / Math.max(1, railMax - 76);
+    })
+    .onEnd((e) => {
+      const open = pw.value > 76 + (railMax - 76) * 0.5 || e.velocityX < -420;
+      pw.value = withTiming(open ? railMax : 76, { duration: 260, easing: curve });
+      prog.value = withTiming(open ? 1 : 0, { duration: 220 });
+      runOnJS(setCollapsed)(open);
+    });
+
   const navTheme = {
     ...(theme.name === "dark" ? DarkTheme : DefaultTheme),
     colors: {
@@ -79,22 +127,69 @@ function RootNav() {
       primary: theme.accent,
     },
   };
+
+  const stack = (
+    <Stack.Navigator screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="Main" component={ChatScreen} />
+      <Stack.Screen name="Vibe" component={VibeScreen} />
+      <Stack.Screen name="VibeProject" component={VibeProjectScreen} />
+      <Stack.Screen name="Settings" component={SettingsScreen} />
+      <Stack.Screen name="Agents" component={AgentScreen} />
+      <Stack.Screen name="AgentSettings" component={AgentSettingsScreen} />
+      <Stack.Screen name="Providers" component={ProvidersScreen} />
+      <Stack.Screen name="Connectors" component={ConnectorsScreen} />
+      <Stack.Screen name="Kanban" component={KanbanScreen} />
+      <Stack.Screen name="Usage" component={UsageScreen} />
+      <Stack.Screen name="Terminal" component={TerminalScreen} />
+      <Stack.Screen name="Storage" component={StorageScreen} />
+    </Stack.Navigator>
+  );
+
   return (
-    <NavigationContainer theme={navTheme}>
-      <Stack.Navigator screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="Main" component={ChatScreen} />
-        <Stack.Screen name="Vibe" component={VibeScreen} />
-        <Stack.Screen name="VibeProject" component={VibeProjectScreen} />
-        <Stack.Screen name="Settings" component={SettingsScreen} />
-        <Stack.Screen name="Agents" component={AgentScreen} />
-        <Stack.Screen name="AgentSettings" component={AgentSettingsScreen} />
-        <Stack.Screen name="Providers" component={ProvidersScreen} />
-        <Stack.Screen name="Connectors" component={ConnectorsScreen} />
-        <Stack.Screen name="Kanban" component={KanbanScreen} />
-        <Stack.Screen name="Usage" component={UsageScreen} />
-        <Stack.Screen name="Terminal" component={TerminalScreen} />
-        <Stack.Screen name="Storage" component={StorageScreen} />
-      </Stack.Navigator>
+    <NavigationContainer
+      theme={navTheme}
+      ref={navRef}
+      onStateChange={() => setRoute(navRef.getCurrentRoute()?.name ?? "Main")}
+    >
+      {tablet ? (
+        <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.bg }}>
+          <Animated.View style={panelStyle}>
+            <SidePanel
+              w={pw}
+              progress={prog}
+              collapsed={collapsed}
+              current={route}
+              onToggle={() => setCollapsed((v) => !v)}
+              onNavigate={(r) => { if (navRef.isReady()) navRef.navigate(r as never); }}
+            />
+          </Animated.View>
+
+          {/* окно: скруглено, поверх панели, с ручкой для жеста */}
+          <View
+            style={{
+              flex: 1,
+              marginVertical: insetsWindow,
+              marginRight: insetsWindow,
+              borderRadius: 24,
+              overflow: "hidden",
+              backgroundColor: theme.bg,
+              borderWidth: 1,
+              borderColor: theme.border,
+            }}
+          >
+            {stack}
+            <View pointerEvents="box-none" style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 18, justifyContent: "center" }}>
+              <GestureDetector gesture={drag}>
+                <View style={{ width: 18, height: 92, alignItems: "center", justifyContent: "center" }} accessibilityLabel="Ширина панели">
+                  <Animated.View style={[gripStyle, { width: 3, height: 56, borderRadius: 2, backgroundColor: theme.dim }]} />
+                </View>
+              </GestureDetector>
+            </View>
+          </View>
+        </View>
+      ) : (
+        stack
+      )}
     </NavigationContainer>
   );
 }
