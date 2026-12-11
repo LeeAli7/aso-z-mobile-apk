@@ -15,6 +15,7 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   View,
@@ -205,6 +206,38 @@ export function DrawerLineArt({
     return () => clearTimeout(t);
   }, [visible]);
 
+  // ── анимация панели-рейки ────────────────────────────────────────────
+  // Раскрытие 320 мс: иконки 0–110, ширина 0–230 (cubic-in-out), контент с 130.
+  // Закрытие: контент 120, ширина с 60 и 200 мс — сужение читается легче.
+  const railW = useSharedValue(collapsed ? 76 : railWidth);
+  const miniOp = useSharedValue(collapsed ? 1 : 0);
+  const fullOp = useSharedValue(collapsed ? 0 : 1);
+  const fullY = useSharedValue(collapsed ? 7 : 0);
+  const chev = useSharedValue(collapsed ? 0 : 180);
+  const curve = REasing.bezier(0.22, 0.68, 0.2, 1);
+
+  useEffect(() => {
+    if (mode !== "rail") return;
+    if (!collapsed) {
+      railW.value = withTiming(railWidth, { duration: 230, easing: curve });
+      miniOp.value = withTiming(0, { duration: 110, easing: REasing.out(REasing.quad) });
+      fullOp.value = withDelay(130, withTiming(1, { duration: 190, easing: REasing.out(REasing.quad) }));
+      fullY.value = withDelay(130, withTiming(0, { duration: 190, easing: curve }));
+      chev.value = withTiming(180, { duration: 230, easing: curve });
+    } else {
+      fullOp.value = withTiming(0, { duration: 120, easing: REasing.in(REasing.quad) });
+      fullY.value = withTiming(7, { duration: 120, easing: REasing.in(REasing.quad) });
+      railW.value = withDelay(60, withTiming(76, { duration: 200, easing: curve }));
+      miniOp.value = withDelay(140, withTiming(1, { duration: 120, easing: REasing.out(REasing.quad) }));
+      chev.value = withDelay(60, withTiming(0, { duration: 200, easing: curve }));
+    }
+  }, [collapsed, railWidth, mode]);
+
+  const railStyle = useAnimatedStyle(() => ({ width: railW.value }));
+  const miniStyle = useAnimatedStyle(() => ({ opacity: miniOp.value }));
+  const fullStyle = useAnimatedStyle(() => ({ opacity: fullOp.value, transform: [{ translateY: fullY.value }] }));
+  const chevStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${chev.value}deg` }] }));
+
   const panelBody = (
     <>
             {/* Главное действие — белая капсула. */}
@@ -340,31 +373,48 @@ export function DrawerLineArt({
   // ── Планшет: панель не выезжает, а стоит слева ─────────────────────
   // Свёрнутая — ровно столбец иконок, как просили: ни подписей, ни капсулы.
   if (mode === "rail") {
-    if (collapsed) {
-      return (
-        <View
-          style={{
-            width: 76,
+    // Оба слоя живут одновременно: иконки и содержимое не «переключаются», а
+    // перетекают. Ширина, прозрачности и сдвиг — разные кривые (см. useEffect),
+    // поэтому при раскрытии текст не сминается, а при закрытии не мелькает.
+    return (
+      <Reanimated.View
+        style={[
+          {
             backgroundColor: theme.bg,
             borderRightWidth: 1,
             borderRightColor: theme.border,
-            paddingTop: insets.top + 8,
-            paddingBottom: insets.bottom + 8,
-            alignItems: "center",
-          }}
+            overflow: "hidden",
+          },
+          railStyle,
+        ]}
+      >
+        {/* иконки: гаснут первыми */}
+        <Reanimated.View
+          pointerEvents={collapsed ? "auto" : "none"}
+          style={[
+            StyleSheet.absoluteFill,
+            { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8, alignItems: "center" },
+            miniStyle,
+          ]}
         >
+          <View style={{ width: 26, height: 26, borderRadius: 8, backgroundColor: theme.text, alignItems: "center", justifyContent: "center" }}>
+            <Text style={{ color: theme.bg, fontSize: 13, fontWeight: "600" }}>A</Text>
+          </View>
+
+          {/* та же белая капсула, что «Новый чат» в раскрытой панели */}
           <Pressable
             onPress={onNewChat}
             style={({ pressed }) => ({
               width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center",
-              backgroundColor: pressed ? theme.surface2 : theme.surface,
+              marginTop: 16,
+              backgroundColor: pressed ? theme.dim : theme.text,
             })}
             accessibilityLabel={t("newSession")}
           >
-            <AppIcon name="plus" color={theme.text} size={20} />
+            <AppIcon name="plus" color={theme.bg} size={20} strokeWidth={2.4} />
           </Pressable>
 
-          <View style={{ flex: 1, justifyContent: "center", gap: 4 }}>
+          <View style={{ gap: 6, marginTop: 14 }}>
             {DEPTS.map((d) => (
               <Pressable
                 key={d.key}
@@ -380,43 +430,45 @@ export function DrawerLineArt({
             ))}
           </View>
 
+          <View style={{ flex: 1 }} />
+
           <Pressable
             onPress={onToggleCollapse}
             style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.5 : 1 })}
             accessibilityLabel="Развернуть панель"
           >
-            <AppIcon name="chevron-right" color={theme.text} size={18} />
+            <Reanimated.View style={chevStyle}>
+              <AppIcon name="chevron-right" color={theme.text} size={18} />
+            </Reanimated.View>
           </Pressable>
-        </View>
-      );
-    }
+        </Reanimated.View>
 
-    return (
-      <View
-        style={{
-          width: railWidth,
-          backgroundColor: theme.bg,
-          borderRightWidth: 1,
-          borderRightColor: theme.border,
-          paddingTop: insets.top + 6,
-          paddingBottom: insets.bottom + 6,
-        }}
-      >
-        {/* свернуть — та же стрелка, что «закрыть» в шторке */}
-        <Pressable
-          onPress={onToggleCollapse}
-          style={({ pressed }) => ({ height: 34, paddingHorizontal: 22, flexDirection: "row", alignItems: "center", gap: 8, opacity: pressed ? 0.5 : 1 })}
-          accessibilityLabel="Свернуть панель"
+        {/* содержимое панели: появляется с задержкой и всплывает на 7 px */}
+        <Reanimated.View
+          pointerEvents={collapsed ? "none" : "auto"}
+          style={[
+            StyleSheet.absoluteFill,
+            { paddingTop: insets.top + 6, paddingBottom: insets.bottom + 6 },
+            fullStyle,
+          ]}
         >
-          <AppIcon name="arrow-left" color={theme.mute} size={15} />
-          <Text style={{ color: theme.mute, fontSize: 12 }}>Свернуть</Text>
-        </Pressable>
-        <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
-          {panelBody}
-        </ScrollView>
-      </View>
+          <Pressable
+            onPress={onToggleCollapse}
+            style={({ pressed }) => ({ height: 34, paddingHorizontal: 22, flexDirection: "row", alignItems: "center", gap: 8, opacity: pressed ? 0.5 : 1 })}
+            accessibilityLabel="Свернуть панель"
+          >
+            <AppIcon name="arrow-left" color={theme.mute} size={15} />
+            <Text style={{ color: theme.mute, fontSize: 12 }}>Свернуть</Text>
+          </Pressable>
+          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
+            {panelBody}
+          </ScrollView>
+        </Reanimated.View>
+      </Reanimated.View>
     );
   }
+
+  if (!visible && !leaving) return null;
 
   return (
     <View
