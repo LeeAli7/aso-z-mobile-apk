@@ -114,7 +114,7 @@ async function bingSearch(q: string): Promise<SearchResult[]> {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 20_000);
     const resp = await fetch(
-      `https://www.bing.com/search?q=${encodeURIComponent(q)}&format=rss&setlang=ru`,
+      `https://www.bing.com/search?q=${encodeURIComponent(q)}&format=rss&setlang=ru&mkt=ru-RU`,
       {
         signal: ctrl.signal,
         headers: {
