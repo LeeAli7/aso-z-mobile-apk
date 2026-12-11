@@ -2938,36 +2938,6 @@ export function ChatScreen({ navigation }: { navigation: any }) {
 
 
       {/* ── Выбор модели: окно растёт вверх на месте кнопки, без шторки снизу ── */}
-      {/* Шторка телефона: перо, отделы, поиск и сессии — всё как было. */}
-      {tablet ? null : (
-        <DrawerLineArt
-          visible={drawerOpen}
-          onClose={() => setDrawerOpen(false)}
-          theme={theme}
-          t={t}
-          models={allModels}
-          currentModelName={model?.modelName}
-          modelName={modelName}
-          onSelectModel={(m) => { switchModel(m); setDrawerOpen(false); }}
-          onNewChat={() => { const id = newSession(); setActive(id); setDrawerOpen(false); }}
-          onNavigate={openDrawerRoute}
-          sessions={chatSessions}
-          streaming={liveSessions}
-          cronSessions={cronSessions}
-          onSessionMenu={(ss: Session, pt?: { x: number; y: number }) => { setSessionMenuPoint(pt ?? null); setSessionMenuTarget(ss); }}
-          onPin={(ss) => {
-            dispatch({ type: "UPDATE_SESSION", sessionId: ss.id, patch: { pinned: !ss.pinned } });
-            showToast("ok", ss.pinned ? "Откреплено" : "Закреплено");
-          }}
-          activeId={active?.id ?? null}
-          onSelectSession={openDrawerSession}
-          search={search}
-          onSearchChange={setSearch}
-          onRename={renameSessionById}
-          onDelete={deleteSessionById}
-        />
-      )}
-
       <ModelPickerPopover
         progress={pickerProg}
         open={modelPickerOpen}
@@ -3259,6 +3229,36 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         )}
       </Sheet>
       </Reanimated.View>
+
+      {/* Шторка телефона: перо, отделы, поиск и сессии — всё как было. */}
+      {tablet ? null : (
+        <DrawerLineArt
+          visible={drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+          theme={theme}
+          t={t}
+          models={allModels}
+          currentModelName={model?.modelName}
+          modelName={modelName}
+          onSelectModel={(m) => { switchModel(m); setDrawerOpen(false); }}
+          onNewChat={() => { const id = newSession(); setActive(id); setDrawerOpen(false); }}
+          onNavigate={openDrawerRoute}
+          sessions={chatSessions}
+          streaming={liveSessions}
+          cronSessions={cronSessions}
+          onSessionMenu={(ss: Session, pt?: { x: number; y: number }) => { setSessionMenuPoint(pt ?? null); setSessionMenuTarget(ss); }}
+          onPin={(ss) => {
+            dispatch({ type: "UPDATE_SESSION", sessionId: ss.id, patch: { pinned: !ss.pinned } });
+            showToast("ok", ss.pinned ? "Откреплено" : "Закреплено");
+          }}
+          activeId={active?.id ?? null}
+          onSelectSession={openDrawerSession}
+          search={search}
+          onSearchChange={setSearch}
+          onRename={renameSessionById}
+          onDelete={deleteSessionById}
+        />
+      )}
     </View>
   );
 }
