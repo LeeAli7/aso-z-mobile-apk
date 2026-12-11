@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Aso · планшет</title>
+<style>
+  @font-face{font-family:M;src:url(fonts/MiSansLatin-Regular.otf)}
+  @font-face{font-family:M;font-weight:500;src:url(fonts/MiSansLatin-Medium.otf)}
+  @font-face{font-family:M;font-weight:600;src:url(fonts/MiSansLatin-Demibold.otf)}
+  @font-face{font-family:G;src:url(fonts/GeistMono-Regular.ttf)}
+  :root{
+    --bg:#0A0A0B; --panel:#0B0B0C; --surface:#17181A; --surface2:#1F2023;
+    --text:#F4F5F7; --dim:#A9AEB6; --mute:#6E7278; --border:rgba(255,255,255,.075);
+    --accent:#F4F5F7;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#151617;font-family:M;color:var(--text);padding:34px;display:flex;gap:34px;align-items:flex-start;width:max-content}
+  .wrap{display:flex;flex-direction:column;gap:12px}
+  .cap{font-family:G;font-size:11px;letter-spacing:1.4px;color:#8C9096}
+  .cap b{color:#F4F5F7;font-family:M;font-weight:600;letter-spacing:0}
+  .frame{width:1180px;height:880px;background:var(--bg);border-radius:18px;overflow:hidden;display:flex;
+         box-shadow:0 24px 60px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.06);position:relative}
+
+  /* ── панель ─────────────────────────────── */
+  .rail{background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;padding-top:16px;padding-bottom:14px}
+  .rail.mini{width:76px;align-items:center}
+  .rail.full{width:368px;padding-left:0;padding-right:0}
+  .mark{width:26px;height:26px;border-radius:8px;background:var(--text);color:#0A0A0B;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px}
+  .plus{width:44px;height:44px;border-radius:14px;background:var(--surface);display:flex;align-items:center;justify-content:center;margin-top:16px;color:#C9CDD3}
+  .icons{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}
+  .ic{width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#8C9096}
+  .ic.on{color:var(--text);background:var(--surface)}
+  .chev{width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:var(--text)}
+
+  .collapse{height:34px;display:flex;align-items:center;gap:8px;padding-left:22px;color:var(--mute);font-size:12px}
+  .capsule{margin:8px 22px 0;height:50px;border-radius:25px;background:var(--text);color:#0A0A0B;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;font-size:16px}
+  .dept{display:flex;align-items:center;gap:16px;height:50px;padding:0 22px;color:var(--text)}
+  .dept span{font-size:17px;font-weight:500;letter-spacing:-.2px}
+  .dept svg{color:var(--text)}
+  .modelrow{padding:6px 22px 12px;color:var(--dim);font-size:13px}
+  .hr{height:1px;background:var(--border);margin:8px 22px 12px}
+  .search{margin:0 22px;height:38px;border-radius:11px;background:var(--surface);display:flex;align-items:center;gap:9px;padding:0 11px;color:var(--mute);font-size:12.5px}
+  .lbl{font-family:G;font-size:9px;letter-spacing:1.3px;color:var(--mute);padding:16px 30px 6px}
+  .sess{display:flex;align-items:center;gap:11px;padding:0 20px;height:50px;color:var(--dim)}
+  .sess .t{flex:1;font-size:15px;font-weight:500}
+  .sess .tm{font-family:G;font-size:10px;color:var(--mute)}
+  .sess.on{background:linear-gradient(90deg,rgba(255,255,255,.055),rgba(255,255,255,0));color:var(--text)}
+  .sess.on .t{color:var(--text)}
+  .dot{width:6px;height:6px;border-radius:3px;background:var(--text);flex:none}
+  .pin{width:6px;height:6px;border-radius:3px;background:transparent;flex:none}
+
+  /* ── чат ────────────────────────────────── */
+  .chat{flex:1;display:flex;flex-direction:column;position:relative;min-width:0}
+  .top{display:flex;justify-content:flex-end;padding:14px 18px 0}
+  .chip{height:36px;border-radius:18px;background:rgba(255,255,255,.09);display:flex;align-items:center;gap:9px;padding:0 14px;font-size:13.5px;color:var(--dim)}
+  .body{flex:1;padding:10px 30px 0;overflow:hidden}
+  .me{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:18px 0 22px}
+  .bub{max-width:62%;padding:11px 16px;border-radius:20px;background:rgba(255,255,255,.1);font-size:15.5px;line-height:1.35}
+  .bub.s{background:rgba(255,255,255,.07)}
+  .ai{font-size:15.5px;line-height:1.5;color:#EDEFF2;max-width:74%;margin:0 0 14px}
+  .tool{display:flex;align-items:center;gap:8px;font-family:G;font-size:13.5px;color:var(--dim);margin:2px 0 14px}
+  .tool b{color:#C9CDD3;font-weight:400}
+  .acts{display:flex;gap:18px;color:var(--mute);margin:-2px 0 0 2px}
+  .composer{margin:0 18px 16px;height:56px;border-radius:28px;background:var(--surface);display:flex;align-items:center;gap:12px;padding:0 18px;color:var(--mute);font-size:15px}
+  .composer .right{margin-left:auto;display:flex;gap:16px;color:#C9CDD3}
+  .grip{position:absolute;left:50%;bottom:6px;width:150px;height:5px;border-radius:3px;background:rgba(255,255,255,.32);transform:translateX(-50%)}
+</style>
+</head>
+<body>
+
+<script>
+/* минимальный набор иконок: контур 24×24, толщина 1.7 */
+const I = {
+  plus:'M12 5v14M5 12h14',
+  folder:'M3 7.5A2.5 2.5 0 0 1 5.5 5h3l2 2h8A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z',
+  user:'M12 12.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20c.7-3.6 3.7-5.5 7.5-5.5s6.8 1.9 7.5 5.5',
+  term:'M4 6.5h16v11H4zM7 10l2.5 2L7 14M12.5 14h4',
+  link:'M10 13.5a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1.5 1.5M14 10.5a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1.5-1.5',
+  box:'M12 3.5 4 7.5v9l8 4 8-4v-9zM4 7.5l8 4 8-4M12 11.5V21',
+  gear:'M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM19.4 13a7.6 7.6 0 0 0 0-2l1.7-1.3-1.8-3.1-2 .8a7.6 7.6 0 0 0-1.7-1L15.2 4h-3.6l-.4 2.1a7.6 7.6 0 0 0-1.7 1l-2-.8L5.7 9.4 7.4 10.7a7.6 7.6 0 0 0 0 2l-1.7 1.3 1.8 3.1 2-.8a7.6 7.6 0 0 0 1.7 1l.4 2.1h3.6l.4-2.1a7.6 7.6 0 0 0 1.7-1l2 .8 1.8-3.1z',
+  chevR:'M9.5 6.5 15 12l-5.5 5.5',
+  chevL:'M14.5 6.5 9 12l5.5 5.5',
+  search:'M10.8 18.2a7.4 7.4 0 1 0 0-14.8 7.4 7.4 0 0 0 0 14.8zM16.2 16.2 21 21',
+  copy:'M9 9h9.5v9.5H9zM6 15H4.5V3.5h11V5',
+  share:'M12 4v11M8 7.5 12 3.5l4 4M5 14v5.5h14V14',
+  mic:'M12 4.5a2.6 2.6 0 0 1 2.6 2.6v4.4a2.6 2.6 0 1 1-5.2 0V7.1A2.6 2.6 0 0 1 12 4.5zM6.5 11.4a5.5 5.5 0 0 0 11 0M12 17v3',
+  wave:'M4 10v4M8 7v10M12 5v14M16 8v8M20 10v4',
+  refresh:'M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5'
+};
+const svg = (k, s = 22, w = 1.7) =>
+  `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"><path d="${I[k]}"/></svg>`;
+
+function chat() {
+  return `
+  <div class="chat">
+    <div class="top"><div class="chip"><span class="dot" style="opacity:.5"></span>meta/muse-ember-v2 <span style="opacity:.55;font-size:11px">▾</span></div></div>
+    <div class="body">
+      <div class="me">
+        <div style="width:34px;height:34px;border-radius:17px;background:#E5484D;display:flex;align-items:center;justify-content:center;color:#fff">${svg("refresh", 16, 2)}</div>
+        <div class="bub">Привет</div>
+      </div>
+      <div class="me" style="margin-top:-8px"><div class="bub s">Ау?</div></div>
+      <div class="ai">Привет! 👋 Я на связи. Что нужно сделать?</div>
+      <div class="me"><div class="bub">Напиши калькулятор в стиле Эппл в html</div></div>
+      <div class="tool">выполняю <b>run_command</b> pwd; ls -l calculator.html; head -5 calculator.html ${svg("chevR", 13, 2)}</div>
+      <div class="ai">Готово: /root/calculator.html (10325 байт) — калькулятор в стиле Apple уже создан и проверен, можно открывать в браузере.</div>
+      <div class="me"><div class="bub s">Открой порт Я просто через браузер зайду</div></div>
+      <div class="tool">выполняю <b>run_command</b> sleep 1; curl -s -o /dev/null -w "%{http_code}\\n" http:... ${svg("chevR", 13, 2)}</div>
+      <div class="ai">Готово: сервер на порту 8000 запущен, калькулятор доступен по адресу из предыдущего сообщения.</div>
+      <div class="acts">${svg("copy", 17, 1.8)}${svg("share", 17, 1.8)}</div>
+    </div>
+    <div class="composer">${svg("plus", 21, 1.9)}<span>Сообщение...</span><div class="right">${svg("mic", 20, 1.8)}${svg("wave", 20, 1.8)}</div></div>
+    <div class="grip"></div>
+  </div>`;
+}
+
+const DEPTS = [
+  ["folder", "Проекты"], ["user", "Агенты"], ["term", "Терминал"],
+  ["link", "Коннекторы"], ["box", "Хранилище"], ["gear", "Настройки"]
+];
+const SESS = [
+  ["Калькулятор Apple", "сейчас", 1], ["Провайдеры и ключи", "10:48", 0],
+  ["Планшетная раскладка", "09:31", 0], ["Смета на ремонт", "вчера", 0],
+  ["Письмо клиенту", "вчера", 0], ["Разбор логов Metro", "пн", 0],
+];
+
+function railMini() {
+  return `<div class="rail mini">
+    <div class="mark">A</div>
+    <div class="plus">${svg("plus", 20, 1.9)}</div>
+    <div class="icons">
+      ${DEPTS.map(([k, t], i) => `<div class="ic ${i === 5 ? "on" : ""}">${svg(k, 21, 1.75)}</div>`).join("")}
+    </div>
+    <div class="chev">${svg("chevR", 18, 1.9)}</div>
+  </div>`;
+}
+
+function railFull() {
+  return `<div class="rail full">
+    <div class="collapse">${svg("chevL", 15, 1.9)} Свернуть</div>
+    <div class="capsule">${svg("plus", 18, 2)} Новый чат</div>
+    <div style="height:14px"></div>
+    ${DEPTS.map(([k, t]) => `<div class="dept">${svg(k, 22, 1.7)}<span>${t}</span></div>`).join("")}
+    <div class="modelrow">Модель · meta/muse-ember-v2</div>
+    <div class="hr"></div>
+    <div class="search">${svg("search", 16, 1.9)} Поиск</div>
+    <div class="lbl">ЧАТЫ · ${SESS.length}</div>
+    ${SESS.map(([t, tm, on]) => `<div class="sess ${on ? "on" : ""}"><span class="pin"></span><span class="t">${t}</span><span class="tm">${tm}</span></div>`).join("")}
+  </div>`;
+}
+
+document.body.innerHTML = `
+  <div class="wrap">
+    <div class="cap"><b>A · свёрнутая панель</b> — 76 px, только иконки</div>
+    <div class="frame">${railMini()}${chat()}</div>
+  </div>
+  <div class="wrap">
+    <div class="cap"><b>B · раскрытая панель</b> — 368 px, та же панель, что в шторке</div>
+    <div class="frame">${railFull()}${chat()}</div>
+  </div>`;
+</script>
+</body>
+</html>
