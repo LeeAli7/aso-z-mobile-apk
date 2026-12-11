@@ -118,8 +118,8 @@ function RootNav() {
   // закрывается, и открыть его там нечем: ручки на других экранах нет.
   const chatsRoute = route === "Main";
   useEffect(() => {
-    if (!chatsRoute) setOpen(false);
-  }, [chatsRoute]);
+    setOpen(chatsRoute && L.tablet);
+  }, [chatsRoute, L.tablet]);
 
   // Жест создаётся один раз: при каждом ре-рендере (а он бывает на каждой
   // смене экрана) новый Gesture.Pan рвал бы уже начатый drag.
