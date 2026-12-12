@@ -557,7 +557,7 @@ export function DrawerLineArt({
   return (
     <View
       pointerEvents={visible || leaving ? "auto" : "none"}
-      style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, elevation: 8 }}
+      style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 30, elevation: 8 }}
     >
         {/* Панель — это фон под всем экраном: когда окно чата уезжает
             вправо, его скруглённые углы читаются именно на этой поверхности. */}
@@ -584,6 +584,13 @@ export function DrawerLineArt({
             // как капсула ввода и кнопки моделей: панель на том же уровне
             // поверхности, поэтому в открытом виде заметно выделяется
             backgroundColor: theme.surface,
+            borderTopRightRadius: 24,
+            borderBottomRightRadius: 24,
+            elevation: 14,
+            shadowColor: "#000",
+            shadowOpacity: 0.45,
+            shadowRadius: 22,
+            shadowOffset: { width: 10, height: 0 },
             paddingTop: insets.top + 18,
             paddingBottom: insets.bottom + 12,
             transform: [{ translateX: slide }],

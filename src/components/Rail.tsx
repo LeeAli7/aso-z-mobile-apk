@@ -7,7 +7,7 @@
  */
 import React, { useEffect } from "react";
 import { Pressable, View } from "react-native";
-import Animated, { Easing, SharedValue, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon } from "../design-system/components/AppIcon";
 import { useApp } from "../store/AppStore";
@@ -21,43 +21,41 @@ const NAV = [
   { key: "storage", icon: "box", route: "Storage", label: "Хранилище" },
 ] as const;
 
-/** 44 кнопки + 26 отступ — ровно столько освобождается, когда плюс уезжает */
-const LIFT = 70;
+/** насколько иконки поднимаются, когда белой кнопки нет на экране */
+const LIFT = 52;
 
 export function Rail({
-  p,
   width,
   current,
   onNavigate,
   onNewChat,
-  heroHidden = false,
+  lifted = false,
 }: {
-  p: SharedValue<number>;
+  /** кнопки новой сессии на экране нет (окно сессий открыто или это не чаты) */
   width: number;
   current: string;
   onNavigate: (r: string) => void;
   onNewChat: () => void;
-  /** белой кнопки на экране нет (не чаты) — иконки подтягиваются вверх */
-  heroHidden?: boolean;
+  lifted?: boolean;
 }) {
   const { theme } = useApp();
   const insets = useSafeAreaInsets();
 
   // 0 — кнопка на месте, 1 — её нет: иконки уезжают на её место
-  const gone = useSharedValue(heroHidden ? 1 : 0);
+  const lift = useSharedValue(lifted ? 1 : 0);
   useEffect(() => {
-    gone.value = withTiming(heroHidden ? 1 : 0, {
-      duration: 240,
+    lift.value = withTiming(lifted ? 1 : 0, {
+      duration: 260,
       easing: Easing.bezier(0.22, 0.68, 0.2, 1),
     });
-  }, [heroHidden]);
+  }, [lifted, lift]);
 
   const navStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -LIFT * Math.max(p.value, gone.value) }],
+    transform: [{ translateY: -LIFT * lift.value }],
   }));
   // отступ под белой кнопкой схлопывается вместе с ней
   const spacerStyle = useAnimatedStyle(() => ({
-    height: 44 * (1 - Math.max(p.value, gone.value)),
+    height: 44 * (1 - lift.value),
   }));
 
   return (

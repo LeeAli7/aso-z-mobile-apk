@@ -123,7 +123,11 @@ function RootNav() {
   useEffect(() => {
     if (!L.tablet) return;
     // вне чатов окно прячем, но выбор пользователя не теряем
-    setOpen(chatsRoute ? prefOpen.current : false);
+    const want = chatsRoute ? prefOpen.current : false;
+    // ставим позицию сразу: при возврате в чаты окно уже на месте,
+    // а не доезжает на глазах — двигаются только иконки рельсы
+    p.value = want ? 1 : 0;
+    setOpen(want);
   }, [chatsRoute, L.tablet]);
 
   // Жест создаётся один раз: при каждом ре-рендере (а он бывает на каждой
@@ -242,7 +246,7 @@ function RootNav() {
       onStateChange={() => setRoute(navRef.getCurrentRoute()?.name ?? "Main")}
     >
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.bg }}>
-        <Rail p={p} width={L.railW} current={route} onNavigate={go} onNewChat={newChat} heroHidden={!chatsRoute} />
+        <Rail width={L.railW} current={route} onNavigate={go} onNewChat={newChat} lifted={open || !chatsRoute} />
 
         {chatsRoute ? (
           <Animated.View style={[{ position: "absolute", height: 44, zIndex: 50, elevation: 12 }, heroStyle]}>

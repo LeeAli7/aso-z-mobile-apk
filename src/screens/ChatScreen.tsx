@@ -27,7 +27,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import { commit as hapticCommit, tap as hapticTap } from "../core/haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import Reanimated, { FadeIn, FadeOut, LinearTransition, interpolateColor, useSharedValue, useAnimatedStyle, withTiming, Easing as REasing } from "react-native-reanimated";
+import Reanimated, { FadeIn, FadeOut, LinearTransition, useSharedValue, useAnimatedStyle, withTiming, Easing as REasing } from "react-native-reanimated";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
@@ -255,16 +255,11 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // окна, на которой читается скруглённый угол.
   const drawerW = L.tablet ? 320 : Math.min(320, Math.round(screenW - 64));
   const drawerProg = useSharedValue(0);
-  const drawerStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (drawerW || 0) * drawerProg.value }] }));
-  // «Выкус» угла: в покое он цвета фона (не виден), при открытой панели —
-  // цвета панели, поэтому угол окна читается скруглённым.
+  const drawerStyle = useAnimatedStyle(() => ({ transform: [{ translateX: 26 * drawerProg.value }] }));
   // Шапка чата гаснет вместе с выездом панели: иначе её кнопка-меню
   // попадает ровно под скруглённый угол окна и выглядит обрезанной.
   const headerStyle = useAnimatedStyle(() => ({ opacity: tablet ? 1 : 1 - drawerProg.value }));
 
-  const notchStyle = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(drawerProg.value, [0, 1], [theme.bg, theme.surface]),
-  }));
   const [sessionMenuTarget, setSessionMenuTarget] = useState<Session | null>(null);
   // точка нажатия (pageX/pageY) — мини-меню сессии выезжает РЯДОМ С ПАЛЬЦЕМ,
   // а не шторкой снизу
@@ -295,9 +290,14 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // высота блока ввода: список снизу получает ровно такой отступ, иначе
   // последнее сообщение уходит под капсулу
   const [composerH, setComposerH] = useState(76);
+  // Панель открыта — клавиатура принадлежит её поиску, чат под ней не переливаем.
+  const drawerOpenRef = useRef(false);
   useEffect(() => {
     if (Platform.OS !== "android") return;
-    const sh = Keyboard.addListener("keyboardDidShow", (e) => setKbH(e.endCoordinates.height));
+    const sh = Keyboard.addListener("keyboardDidShow", (e) => {
+      if (drawerOpenRef.current) return;
+      setKbH(e.endCoordinates.height);
+    });
     const hd = Keyboard.addListener("keyboardDidHide", () => setKbH(0));
     // Бывает, что клавиатуру закрыли без события (уход в фон, смена экрана,
     // свайп по клавиатуре на некоторых прошивках) — kbH «залипал», и капсула
@@ -385,6 +385,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // чата, на которой и читается скруглённый угол окна.
 
   useEffect(() => {
+    drawerOpenRef.current = drawerOpen;
+    if (drawerOpen) setKbH(0);
     drawerProg.value = withTiming(drawerOpen && !tablet ? 1 : 0, {
       duration: 300,
       easing: REasing.bezier(0.22, 0.68, 0.2, 1),
@@ -2305,28 +2307,13 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             flex: 1,
             width: chatW,
             alignSelf: tablet ? "center" : "flex-start",
-            zIndex: 20,
+            zIndex: 10,
             backgroundColor: tablet ? "transparent" : theme.bg,
-            borderRadius: tablet ? 0 : 26,
-            overflow: "hidden",
           },
           colStyle,
           drawerStyle,
         ]}
       >
-      {/* Углы. Android не обрезает скругление у сдвигаемого вида, поэтому
-          рисуем их сами: в угол кладём «выкус» цвета панели и тёмный диск —
-          в закрытом виде выкус цвета фона и его не видно. */}
-      {!tablet ? (
-        <>
-          <Reanimated.View pointerEvents="none" style={[{ position: "absolute", left: 0, top: 0, width: 26, height: 26, overflow: "hidden", zIndex: 30 }, notchStyle]}>
-            <View style={{ position: "absolute", left: -26, top: -26, width: 52, height: 52, borderRadius: 26, backgroundColor: theme.bg }} />
-          </Reanimated.View>
-          <Reanimated.View pointerEvents="none" style={[{ position: "absolute", left: 0, bottom: 0, width: 26, height: 26, overflow: "hidden", zIndex: 30 }, notchStyle]}>
-            <View style={{ position: "absolute", left: -26, bottom: -26, width: 52, height: 52, borderRadius: 26, backgroundColor: theme.bg }} />
-          </Reanimated.View>
-        </>
-      ) : null}
       {/* шапка-минимум (вариант B): бургер + название + новый чат.
           Модель/конфиг/сессии живут в боковой панели. */}
       <View
