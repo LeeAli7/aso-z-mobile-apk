@@ -177,12 +177,6 @@ export function DrawerLineArt({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  const backdropOpacity = slide.interpolate({
-    inputRange: [HIDE, 0],
-    outputRange: [0, 1],
-    extrapolate: "clamp",
-  });
-
   const row = (icon: AppIconName, title: string, onPress: () => void, active?: boolean, sub?: string) => (
     <Pressable
       key={title}
@@ -418,9 +412,8 @@ export function DrawerLineArt({
 
   const panelBody = (
     <>
-            {/* Главное действие — белая капсула, рядом крестик: закрыть панель
-                можно явно, а не случайным тапом по чату. */}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 22 }}>
+            {/* Главное действие — белая капсула. Панель закрывается свайпом. */}
+            <View style={{ flexDirection: "row", alignItems: "center", marginHorizontal: 22 }}>
               <Pressable
                 onPress={onNewChat}
                 style={({ pressed }) => ({
@@ -438,17 +431,6 @@ export function DrawerLineArt({
               >
                 <AppIcon name="plus" color={theme.onAccent} size={18} />
                 <Text style={{ color: theme.onAccent, fontSize: 16, fontWeight: "600" }}>{t("newSession")}</Text>
-              </Pressable>
-              <Pressable
-                onPress={onClose}
-                accessibilityLabel="Закрыть панель"
-                style={({ pressed }) => ({
-                  width: 44, height: 44, borderRadius: 22,
-                  alignItems: "center", justifyContent: "center",
-                  backgroundColor: pressed ? theme.card : theme.surface2,
-                })}
-              >
-                <AppIcon name="close" color={theme.dim} size={17} />
               </Pressable>
             </View>
 
@@ -559,20 +541,6 @@ export function DrawerLineArt({
       pointerEvents={visible || leaving ? "auto" : "none"}
       style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 30, elevation: 8 }}
     >
-        {/* Панель — это фон под всем экраном: когда окно чата уезжает
-            вправо, его скруглённые углы читаются именно на этой поверхности. */}
-        <Animated.View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: theme.surface,
-            opacity: backdropOpacity,
-          }}
-        />
         <Animated.View
           pointerEvents={visible ? "auto" : "none"}
           style={{
@@ -584,8 +552,6 @@ export function DrawerLineArt({
             // как капсула ввода и кнопки моделей: панель на том же уровне
             // поверхности, поэтому в открытом виде заметно выделяется
             backgroundColor: theme.surface,
-            borderTopRightRadius: 24,
-            borderBottomRightRadius: 24,
             elevation: 14,
             shadowColor: "#000",
             shadowOpacity: 0.45,

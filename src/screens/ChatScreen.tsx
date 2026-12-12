@@ -27,7 +27,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import { commit as hapticCommit, tap as hapticTap } from "../core/haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import Reanimated, { FadeIn, FadeOut, LinearTransition, useSharedValue, useAnimatedStyle, withTiming, Easing as REasing } from "react-native-reanimated";
+import Reanimated, { FadeIn, FadeOut, LinearTransition, runOnJS, useSharedValue, useAnimatedStyle, withTiming, Easing as REasing } from "react-native-reanimated";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
@@ -255,10 +256,33 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // окна, на которой читается скруглённый угол.
   const drawerW = L.tablet ? 320 : Math.min(320, Math.round(screenW - 64));
   const drawerProg = useSharedValue(0);
-  const drawerStyle = useAnimatedStyle(() => ({ transform: [{ translateX: 26 * drawerProg.value }] }));
-  // Шапка чата гаснет вместе с выездом панели: иначе её кнопка-меню
-  // попадает ровно под скруглённый угол окна и выглядит обрезанной.
-  const headerStyle = useAnimatedStyle(() => ({ opacity: tablet ? 1 : 1 - drawerProg.value }));
+  const drawerStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (drawerW || 0) * drawerProg.value }] }));
+  // Панель открывается и закрывается свайпом влево-вправо по экрану:
+  // палец тянет окно, отпускание доводит до конца или возвращает назад.
+  const drawerStart = useSharedValue(0);
+  const drawerPan = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!tablet)
+        .activeOffsetX([-18, 18])
+        .failOffsetY([-16, 16])
+        .onStart(() => {
+          drawerStart.value = drawerProg.value;
+        })
+        .onUpdate((e) => {
+          const v = drawerStart.value + e.translationX / (drawerW || 1);
+          drawerProg.value = Math.min(1, Math.max(0, v));
+        })
+        .onEnd((e) => {
+          const want = e.velocityX > 420 ? true : e.velocityX < -420 ? false : drawerProg.value > 0.45;
+          drawerProg.value = withTiming(want ? 1 : 0, {
+            duration: 280,
+            easing: REasing.bezier(0.22, 0.68, 0.2, 1),
+          });
+          runOnJS(setDrawerOpen)(want);
+        }),
+    [tablet, drawerW],
+  );
 
   const [sessionMenuTarget, setSessionMenuTarget] = useState<Session | null>(null);
   // точка нажатия (pageX/pageY) — мини-меню сессии выезжает РЯДОМ С ПАЛЬЦЕМ,
@@ -2300,6 +2324,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const cronSessions = sessionList.filter((x) => !!x.cron);
 
   return (
+    <GestureDetector gesture={drawerPan}>
     <View style={{ flex: 1, backgroundColor: tablet ? "transparent" : theme.bg }}>
       <Reanimated.View
         style={[
@@ -3255,7 +3280,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         <DrawerLineArt
           width={drawerW}
           visible={drawerOpen}
-          onClose={() => { console.log("[drawer] закрыт крестиком"); setDrawerOpen(false); }}
+          onClose={() => { console.log("[drawer] закрыт свайпом"); setDrawerOpen(false); }}
           theme={theme}
           t={t}
           models={allModels}
@@ -3281,6 +3306,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         />
       )}
     </View>
+    </GestureDetector>
   );
 }
 
