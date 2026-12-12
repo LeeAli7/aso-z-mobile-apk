@@ -50,8 +50,6 @@ function RowIn({ index, children }: { index: number; children: React.ReactNode }
   return <Reanimated.View style={st}>{children}</Reanimated.View>;
 }
 
-const WIDTH = 320;
-const HIDE = -WIDTH - 20;
 const ROW_H = 52;
 
 /** Отделы приложения — по одному значку на отдел, без повторов. */
@@ -65,6 +63,7 @@ const DEPTS: { key: string; title: string; icon: AppIconName; route: string }[] 
 ];
 
 export function DrawerLineArt({
+  width = 320,
   visible,
   onClose,
   theme,
@@ -91,6 +90,8 @@ export function DrawerLineArt({
   railWidth = 320,
   onToggleCollapse,
 }: {
+  /** ширина телефонной панели (планшетная рельса считается отдельно) */
+  width?: number;
   visible: boolean;
   onClose: () => void;
   theme: any;
@@ -123,6 +124,8 @@ export function DrawerLineArt({
   onPin?: (s: Session) => void;
 }) {
   const insets = useSafeAreaInsets();
+  const W = width;
+  const HIDE = -W - 20;
   const slide = useRef(new Animated.Value(HIDE)).current;
   const [leaving, setLeaving] = useState(false);
   const leavingRef = useRef(false);
@@ -157,7 +160,19 @@ export function DrawerLineArt({
         useNativeDriver: true,
       }).start();
     } else if (!leavingRef.current) {
-      slide.setValue(HIDE);
+      // Панель уезжает сама: резкий setValue выглядел как «выкинуло в чат».
+      leavingRef.current = true;
+      setLeaving(true);
+      setListOn(false);
+      Animated.timing(slide, {
+        toValue: HIDE,
+        duration: 160,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }).start(() => {
+        leavingRef.current = false;
+        setLeaving(false);
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
@@ -551,19 +566,28 @@ export function DrawerLineArt({
             top: 0,
             left: 0,
             bottom: 0,
-            width: WIDTH,
+            width: W,
             // как капсула ввода и кнопки моделей: панель на том же уровне
             // поверхности, поэтому в открытом виде заметно выделяется
             backgroundColor: theme.surface,
-            borderRightWidth: 1,
-            borderRightColor: theme.border,
             paddingTop: insets.top + 18,
             paddingBottom: insets.bottom + 12,
             transform: [{ translateX: slide }],
           }}
         >
-          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 96 }}>{panelBody}</ScrollView>
-          <SearchFab boxW={WIDTH} value={search} onChange={onSearchChange} bottom={insets.bottom + 14} />
+          <ScrollView
+            bounces={false}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingBottom: 8 }}
+          >
+            {panelBody}
+          </ScrollView>
+          {/* Поиск живёт в собственном футере: раньше кружок лежал поверх
+              списка, и тап по нему попадал в сессию под ним. */}
+          <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: 4 }}>
+            <SearchFab inline boxW={W - 44} value={search} onChange={onSearchChange} />
+          </View>
         </Animated.View>
     </View>
   );

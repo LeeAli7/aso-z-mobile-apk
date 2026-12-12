@@ -246,9 +246,13 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [search, setSearch] = useState("");
   const drawerProg = useSharedValue(0);
-  const drawerStyle = useAnimatedStyle(() => ({ transform: [{ translateX: 320 * drawerProg.value }] }));
+  const drawerStyle = useAnimatedStyle(() => ({ transform: [{ translateX: drawerW * drawerProg.value }] }));
   // «Выкус» угла: в покое он цвета фона (не виден), при открытой панели —
   // цвета панели, поэтому угол окна читается скруглённым.
+  // Шапка чата гаснет вместе с выездом панели: иначе её кнопка-меню
+  // попадает ровно под скруглённый угол окна и выглядит обрезанной.
+  const headerStyle = useAnimatedStyle(() => ({ opacity: tablet ? 1 : 1 - drawerProg.value }));
+
   const notchStyle = useAnimatedStyle(() => ({
     backgroundColor: interpolateColor(drawerProg.value, [0, 1], [theme.bg, theme.surface]),
   }));
@@ -372,6 +376,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // модели и пузыри остаются на своих местах.
   const L = computeWindows(screenW);
   const chatW = L.tablet ? L.columnW : Math.round(screenW);
+  // Ширина телефонной панели. Не впритык к экрану: справа остаётся полоса
+  // чата, на которой и читается скруглённый угол окна.
+  const drawerW = L.tablet ? 320 : Math.min(320, Math.round(screenW - 64));
 
   useEffect(() => {
     drawerProg.value = withTiming(drawerOpen && !tablet ? 1 : 0, {
@@ -818,7 +825,14 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   }, [attachProg]);
 
   const active = state.sessions.find((s) => s.id === state.activeSessionId) ?? null;
-  const allModels = [...state.models, ...state.customModels];
+  const allModels = useMemo(() => {
+    const seen = new Set<string>();
+    return [...state.models, ...state.customModels].filter((m) => {
+      if (seen.has(m.modelName)) return false;
+      seen.add(m.modelName);
+      return true;
+    });
+  }, [state.models, state.customModels]);
   const model = allModels.find((m) => m.modelName === active?.modelId) ?? allModels[0];
   // У сессии нет модели (новый чат, старая запись) — привязываем первую
   // доступную и СОХРАНЯЕМ. Иначе после перезапуска модель «выбрана» только
@@ -2019,6 +2033,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   }, [newSession, setActive]);
 
   const openDrawerSession = useCallback((sid: string) => {
+    console.log("[drawer] выбрана сессия", sid);
     setDrawerOpen(false);
     setText("");
     if (sid === active?.id) return;
@@ -2323,13 +2338,13 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           colors={fadeStops(theme.bg)}
           style={{ position: "absolute", top: 0, left: 0, right: 0, height: 44 }}
         />
-        <View
+        <Reanimated.View
           pointerEvents="box-none"
-          style={{
+          style={[{
             flexDirection: "row", alignItems: "center",
             backgroundColor: "transparent",
             paddingHorizontal: 12, paddingTop: insets.top + 4, paddingBottom: 2,
-          }}
+          }, headerStyle]}
         >
           {tablet ? null : (
             <Pressable
@@ -2373,7 +2388,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             <AppIcon name="chevron-down" size={13} color={theme.dim} />
           </Pressable>
           </View>
-        </View>
+        </Reanimated.View>
 
       </View>
 
@@ -3247,7 +3262,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           начинается ровно от кромки панели — кнопки панели не перекрывает. */}
       {drawerOpen && !tablet ? (
         <Pressable
-          style={{ position: "absolute", left: 320, right: 0, top: 0, bottom: 96, zIndex: 40 }}
+          style={{ position: "absolute", left: drawerW, right: 0, top: 0, bottom: 96, zIndex: 40 }}
           onPress={() => setDrawerOpen(false)}
         />
       ) : null}
@@ -3255,6 +3270,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       {/* Шторка телефона: перо, отделы, поиск и сессии — всё как было. */}
       {tablet ? null : (
         <DrawerLineArt
+          width={drawerW}
           visible={drawerOpen}
           onClose={() => setDrawerOpen(false)}
           theme={theme}

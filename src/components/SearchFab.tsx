@@ -22,6 +22,7 @@ export function SearchFab({
   onChange,
   bottom = 14,
   placeholder = "Поиск",
+  inline = false,
 }: {
   /** ширина контейнера: по ней считается раскрытая пилюля */
   boxW: number;
@@ -29,6 +30,8 @@ export function SearchFab({
   onChange: (v: string) => void;
   bottom?: number;
   placeholder?: string;
+  /** в потоке (футер панели), а не поверх списка */
+  inline?: boolean;
 }) {
   const { theme } = useApp();
   const [on, setOn] = useState(false);
@@ -41,9 +44,13 @@ export function SearchFab({
   }));
 
   const open = () => {
+    if (on) return;
     setOn(true);
+    console.log("[fab] открыть поиск");
     prog.value = withTiming(1, { duration: 240, easing: Easing.bezier(0.22, 0.68, 0.2, 1) });
-    requestAnimationFrame(() => inputRef.current?.focus());
+    // Поле монтируется только после рендера: rAF иногда срабатывает раньше,
+    // поэтому фокус ставим кадром позже — иначе клавиатура не поднимается.
+    requestAnimationFrame(() => requestAnimationFrame(() => inputRef.current?.focus()));
   };
 
   const close = () => {
@@ -56,22 +63,31 @@ export function SearchFab({
   return (
     <Animated.View
       style={[
-        {
-          position: "absolute",
-          left: 16,
-          bottom,
-          height: 44,
-          borderRadius: 22,
-          backgroundColor: theme.text,
-          flexDirection: "row",
-          alignItems: "center",
-          overflow: "hidden",
-          elevation: 6,
-          shadowColor: "#000",
-          shadowOpacity: 0.3,
-          shadowRadius: 12,
-          shadowOffset: { width: 0, height: 4 },
-        },
+        inline
+          ? {
+              height: 44,
+              borderRadius: 22,
+              backgroundColor: theme.text,
+              flexDirection: "row",
+              alignItems: "center",
+              overflow: "hidden",
+            }
+          : {
+              position: "absolute",
+              left: 16,
+              bottom,
+              height: 44,
+              borderRadius: 22,
+              backgroundColor: theme.text,
+              flexDirection: "row",
+              alignItems: "center",
+              overflow: "hidden",
+              elevation: 6,
+              shadowColor: "#000",
+              shadowOpacity: 0.3,
+              shadowRadius: 12,
+              shadowOffset: { width: 0, height: 4 },
+            },
         box,
       ]}
     >
