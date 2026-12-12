@@ -2050,6 +2050,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   }, [setActive, active?.id, switchFade]);
 
   const openDrawerRoute = useCallback((route: string) => {
+    console.log("[drawer] переход", route);
     setDrawerOpen(false);
     navigation.navigate(route);
   }, [navigation]);
@@ -2348,7 +2349,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             flexDirection: "row", alignItems: "center",
             backgroundColor: "transparent",
             paddingHorizontal: 12, paddingTop: insets.top + 4, paddingBottom: 2,
-          }, headerStyle]}
+          }]}
         >
           {tablet ? null : (
             <Pressable
@@ -3262,21 +3263,12 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       </Sheet>
       </Reanimated.View>
 
-      {/* Тап по видимой части чата закрывает панель. Слой лежит в корне и
-          начинается ровно от кромки панели — кнопки панели не перекрывает. */}
-      {drawerOpen && !tablet ? (
-        <Pressable
-          style={{ position: "absolute", left: drawerW, right: 0, top: 0, bottom: 96, zIndex: 40 }}
-          onPress={() => setDrawerOpen(false)}
-        />
-      ) : null}
-
       {/* Шторка телефона: перо, отделы, поиск и сессии — всё как было. */}
       {tablet ? null : (
         <DrawerLineArt
           width={drawerW}
           visible={drawerOpen}
-          onClose={() => setDrawerOpen(false)}
+          onClose={() => { console.log("[drawer] закрыт крестиком"); setDrawerOpen(false); }}
           theme={theme}
           t={t}
           models={allModels}

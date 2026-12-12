@@ -418,25 +418,39 @@ export function DrawerLineArt({
 
   const panelBody = (
     <>
-            {/* Главное действие — белая капсула. */}
-            <Pressable
-              onPress={onNewChat}
-              style={({ pressed }) => ({
-                marginHorizontal: 22,
-                height: 50,
-                borderRadius: 25,
-                backgroundColor: pressed ? theme.accentHi : theme.accent,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 8,
-              })}
-              accessibilityRole="button"
-              accessibilityLabel={t("newSession")}
-            >
-              <AppIcon name="plus" color={theme.onAccent} size={18} />
-              <Text style={{ color: theme.onAccent, fontSize: 16, fontWeight: "600" }}>{t("newSession")}</Text>
-            </Pressable>
+            {/* Главное действие — белая капсула, рядом крестик: закрыть панель
+                можно явно, а не случайным тапом по чату. */}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 22 }}>
+              <Pressable
+                onPress={onNewChat}
+                style={({ pressed }) => ({
+                  flex: 1,
+                  height: 50,
+                  borderRadius: 25,
+                  backgroundColor: pressed ? theme.accentHi : theme.accent,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                })}
+                accessibilityRole="button"
+                accessibilityLabel={t("newSession")}
+              >
+                <AppIcon name="plus" color={theme.onAccent} size={18} />
+                <Text style={{ color: theme.onAccent, fontSize: 16, fontWeight: "600" }}>{t("newSession")}</Text>
+              </Pressable>
+              <Pressable
+                onPress={onClose}
+                accessibilityLabel="Закрыть панель"
+                style={({ pressed }) => ({
+                  width: 44, height: 44, borderRadius: 22,
+                  alignItems: "center", justifyContent: "center",
+                  backgroundColor: pressed ? theme.card : theme.surface2,
+                })}
+              >
+                <AppIcon name="close" color={theme.dim} size={17} />
+              </Pressable>
+            </View>
 
             <View style={{ height: 26 }} />
 

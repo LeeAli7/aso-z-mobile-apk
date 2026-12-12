@@ -5,9 +5,9 @@
  * Когда окно сессий открыто, кнопка «новый чат» уезжает (она есть внутри окна),
  * а иконки подтягиваются вверх — одним shared value, без ре-рендеров.
  */
-import React from "react";
+import React, { useEffect } from "react";
 import { Pressable, View } from "react-native";
-import Animated, { SharedValue, useAnimatedStyle } from "react-native-reanimated";
+import Animated, { Easing, SharedValue, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon } from "../design-system/components/AppIcon";
 import { useApp } from "../store/AppStore";
@@ -30,25 +30,41 @@ export function Rail({
   current,
   onNavigate,
   onNewChat,
+  heroHidden = false,
 }: {
   p: SharedValue<number>;
   width: number;
   current: string;
   onNavigate: (r: string) => void;
   onNewChat: () => void;
+  /** белой кнопки на экране нет (не чаты) — иконки подтягиваются вверх */
+  heroHidden?: boolean;
 }) {
   const { theme } = useApp();
   const insets = useSafeAreaInsets();
 
+  // 0 — кнопка на месте, 1 — её нет: иконки уезжают на её место
+  const gone = useSharedValue(heroHidden ? 1 : 0);
+  useEffect(() => {
+    gone.value = withTiming(heroHidden ? 1 : 0, {
+      duration: 240,
+      easing: Easing.bezier(0.22, 0.68, 0.2, 1),
+    });
+  }, [heroHidden]);
+
   const navStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -LIFT * p.value }],
+    transform: [{ translateY: -LIFT * Math.max(p.value, gone.value) }],
+  }));
+  // отступ под белой кнопкой схлопывается вместе с ней
+  const spacerStyle = useAnimatedStyle(() => ({
+    height: 44 * (1 - Math.max(p.value, gone.value)),
   }));
 
   return (
     <View style={{ width, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 10, alignItems: "center" }}>
       {/* место под белую кнопку: она живёт отдельным слоем и уезжает
           в окно сессий, поэтому здесь только держим отступ */}
-      <View style={{ width: 44, height: 44 }} pointerEvents="none" />
+      <Animated.View style={[{ width: 44 }, spacerStyle]} pointerEvents="none" />
 
       <Animated.View style={[{ marginTop: 26, alignItems: "center" }, navStyle]}>
         {NAV.map((n) => {

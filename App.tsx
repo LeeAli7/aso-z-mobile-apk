@@ -2,7 +2,7 @@
  * Aso-z 2.0 — навигация по Kimi (4 вкладки: Чат / Поиск / Агент / Мои).
  * Всё в стиле Kimi: тёмный #0D0D0D, капсулы, Geist Mono, без эмодзи.
  */
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, PermissionsAndroid, Pressable, Text, View, useWindowDimensions } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
@@ -103,6 +103,13 @@ function RootNav() {
   const [route, setRoute] = useState("Main");
   // на планшете сессии открыты сразу: чат и список — два окна рядом
   const [open, setOpen] = useState(L.tablet);
+  // выбор пользователя живёт дольше экрана: ушёл в настройки и вернулся —
+  // окно сессий в том же состоянии, в котором его оставили
+  const prefOpen = useRef(L.tablet);
+  const setOpenPref = (v: boolean) => {
+    prefOpen.current = v;
+    setOpen(v);
+  };
   const p = useSharedValue(L.tablet ? 1 : 0);
   const startP = useSharedValue(0);
 
@@ -110,16 +117,13 @@ function RootNav() {
     p.value = withTiming(open ? 1 : 0, { duration: 320, easing: REasing.bezier(0.22, 0.68, 0.2, 1) });
   }, [open]);
 
-  // повернули телефон в планшет — сессии открываются сами
-  useEffect(() => {
-    if (L.tablet) setOpen(true);
-  }, [L.tablet]);
-
   // Окно сессий — принадлежность именно чатов. Ушли в настройки — оно
   // закрывается, и открыть его там нечем: ручки на других экранах нет.
   const chatsRoute = route === "Main";
   useEffect(() => {
-    setOpen(chatsRoute && L.tablet);
+    if (!L.tablet) return;
+    // вне чатов окно прячем, но выбор пользователя не теряем
+    setOpen(chatsRoute ? prefOpen.current : false);
   }, [chatsRoute, L.tablet]);
 
   // Жест создаётся один раз: при каждом ре-рендере (а он бывает на каждой
@@ -139,7 +143,7 @@ function RootNav() {
         .onEnd((e) => {
           const want = e.velocityX > 320 ? true : e.velocityX < -320 ? false : p.value >= 0.5;
           p.value = withTiming(want ? 1 : 0, { duration: 260, easing: REasing.bezier(0.22, 0.68, 0.2, 1) });
-          runOnJS(setOpen)(want);
+          runOnJS(setOpenPref)(want);
         }),
     [shift],
   );
@@ -190,7 +194,7 @@ function RootNav() {
     },
   };
 
-  const stack = (
+  const stack = useMemo(() => (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="Main" component={ChatScreen} />
       <Stack.Screen name="Vibe" component={VibeScreen} />
@@ -205,7 +209,7 @@ function RootNav() {
       <Stack.Screen name="Terminal" component={TerminalScreen} />
       <Stack.Screen name="Storage" component={StorageScreen} />
     </Stack.Navigator>
-  );
+  ), []);
 
   const go = (r: string) => {
     if (navRef.isReady()) navRef.navigate(r as never);
@@ -238,7 +242,7 @@ function RootNav() {
       onStateChange={() => setRoute(navRef.getCurrentRoute()?.name ?? "Main")}
     >
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.bg }}>
-        <Rail p={p} width={L.railW} current={route} onNavigate={go} onNewChat={newChat} />
+        <Rail p={p} width={L.railW} current={route} onNavigate={go} onNewChat={newChat} heroHidden={!chatsRoute} />
 
         {chatsRoute ? (
           <Animated.View style={[{ position: "absolute", height: 44, zIndex: 50, elevation: 12 }, heroStyle]}>
@@ -310,11 +314,6 @@ function RootNav() {
                 borderColor: theme.border,
                 overflow: "hidden",
                 zIndex: 2,
-                elevation: 6,
-                shadowColor: "#000",
-                shadowOpacity: 0.35,
-                shadowRadius: 18,
-                shadowOffset: { width: 6, height: 0 },
               },
               winLeftStyle,
             ]}
