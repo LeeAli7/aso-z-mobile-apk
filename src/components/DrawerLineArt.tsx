@@ -22,6 +22,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Reanimated, {
   Easing as REasing,
+  SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -85,6 +86,7 @@ export function DrawerLineArt({
   cronSessions = [],
   onSessionMenu,
   onPin,
+  prog,
   mode = "drawer",
   collapsed = false,
   railWidth = 320,
@@ -92,6 +94,9 @@ export function DrawerLineArt({
 }: {
   /** ширина телефонной панели (планшетная рельса считается отдельно) */
   width?: number;
+  /** 0 — закрыта, 1 — открыта. Один и тот же прогресс двигает и окно чата:
+      панель и окно ходят синхронно, одним жестом, без догоняний. */
+  prog: SharedValue<number>;
   visible: boolean;
   onClose: () => void;
   theme: any;
@@ -125,57 +130,10 @@ export function DrawerLineArt({
 }) {
   const insets = useSafeAreaInsets();
   const W = width;
-  const HIDE = -W - 20;
-  const slide = useRef(new Animated.Value(HIDE)).current;
-  const [leaving, setLeaving] = useState(false);
-  const leavingRef = useRef(false);
+  const slideStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: (prog.value - 1) * W }],
+  }));
   const [modelsExpanded, setModelsExpanded] = useState(false);
-
-  const animateClose = useCallback(() => {
-    if (leavingRef.current) return;
-    leavingRef.current = true;
-    setLeaving(true);
-    Animated.timing(slide, {
-      toValue: HIDE,
-      duration: 150,
-      easing: Easing.in(Easing.cubic),
-      useNativeDriver: true,
-    }).start(() => {
-      leavingRef.current = false;
-      setLeaving(false);
-      onClose();
-    });
-  }, [slide, onClose]);
-
-  useEffect(() => {
-    if (visible) {
-      leavingRef.current = false;
-      setLeaving(false);
-      slide.stopAnimation();
-      slide.setValue(HIDE);
-      Animated.timing(slide, {
-        toValue: 0,
-        duration: 170,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }).start();
-    } else if (!leavingRef.current) {
-      // Панель уезжает сама: резкий setValue выглядел как «выкинуло в чат».
-      leavingRef.current = true;
-      setLeaving(true);
-      setListOn(false);
-      Animated.timing(slide, {
-        toValue: HIDE,
-        duration: 160,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
-      }).start(() => {
-        leavingRef.current = false;
-        setLeaving(false);
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
 
   const row = (icon: AppIconName, title: string, onPress: () => void, active?: boolean, sub?: string) => (
     <Pressable
@@ -534,16 +492,14 @@ export function DrawerLineArt({
 
   // ── Планшет: панель не выезжает, а стоит слева ─────────────────────
   // Свёрнутая — ровно столбец иконок, как просили: ни подписей, ни капсулы.
-  if (!visible && !leaving) return null;
-
   return (
     <View
-      pointerEvents={visible || leaving ? "auto" : "none"}
+      pointerEvents="box-none"
       style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 30, elevation: 8 }}
     >
-        <Animated.View
+        <Reanimated.View
           pointerEvents={visible ? "auto" : "none"}
-          style={{
+          style={[{
             position: "absolute",
             top: 0,
             left: 0,
@@ -559,8 +515,7 @@ export function DrawerLineArt({
             shadowOffset: { width: 10, height: 0 },
             paddingTop: insets.top + 18,
             paddingBottom: insets.bottom + 12,
-            transform: [{ translateX: slide }],
-          }}
+          }, slideStyle]}
         >
           <ScrollView
             bounces={false}
@@ -575,7 +530,7 @@ export function DrawerLineArt({
           <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: 4 }}>
             <SearchFab inline boxW={W - 44} value={search} onChange={onSearchChange} />
           </View>
-        </Animated.View>
+        </Reanimated.View>
     </View>
   );
 }

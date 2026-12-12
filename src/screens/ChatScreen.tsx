@@ -27,7 +27,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import { commit as hapticCommit, tap as hapticTap } from "../core/haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import Reanimated, { FadeIn, FadeOut, LinearTransition, runOnJS, useSharedValue, useAnimatedStyle, withTiming, Easing as REasing } from "react-native-reanimated";
+import Reanimated, { FadeIn, FadeOut, LinearTransition, interpolateColor, runOnJS, useSharedValue, useAnimatedStyle, withTiming, Easing as REasing } from "react-native-reanimated";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
@@ -256,7 +256,20 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // окна, на которой читается скруглённый угол.
   const drawerW = L.tablet ? 320 : Math.min(320, Math.round(screenW - 64));
   const drawerProg = useSharedValue(0);
-  const drawerStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (drawerW || 0) * drawerProg.value }] }));
+  const drawerStyle = useAnimatedStyle(() => ({
+  transform: [
+    { translateX: (drawerW || 0) * drawerProg.value },
+    // окно сжимается по вертикали на пару процентов — сверху и снизу
+    // открывается полоса поверхности, и окно читается карточкой
+    { scaleY: 1 - (tablet ? 0 : 0.03) * drawerProg.value },
+  ],
+}));
+// под окном — поверхность панели: сквозь скруглённые углы видно серый, а не чёрный
+const rootStyle = useAnimatedStyle(() => ({
+  backgroundColor: tablet
+    ? "transparent"
+    : interpolateColor(drawerProg.value, [0, 1], [theme.bg, theme.surface]),
+}));
   // Панель открывается и закрывается свайпом влево-вправо по экрану:
   // палец тянет окно, отпускание доводит до конца или возвращает назад.
   const drawerStart = useSharedValue(0);
@@ -2325,7 +2338,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
 
   return (
     <GestureDetector gesture={drawerPan}>
-    <View style={{ flex: 1, backgroundColor: tablet ? "transparent" : theme.bg }}>
+    <Reanimated.View style={[{ flex: 1 }, rootStyle]}>
       <Reanimated.View
         style={[
           {
@@ -2334,6 +2347,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             alignSelf: tablet ? "center" : "flex-start",
             zIndex: 10,
             backgroundColor: tablet ? "transparent" : theme.bg,
+            borderRadius: tablet ? 0 : 26,
+            overflow: "hidden",
           },
           colStyle,
           drawerStyle,
@@ -3279,6 +3294,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
       {tablet ? null : (
         <DrawerLineArt
           width={drawerW}
+          prog={drawerProg}
           visible={drawerOpen}
           onClose={() => { console.log("[drawer] закрыт свайпом"); setDrawerOpen(false); }}
           theme={theme}
@@ -3305,7 +3321,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
           onDelete={deleteSessionById}
         />
       )}
-    </View>
+    </Reanimated.View>
     </GestureDetector>
   );
 }
