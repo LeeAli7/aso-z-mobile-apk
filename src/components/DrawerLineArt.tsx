@@ -495,7 +495,7 @@ export function DrawerLineArt({
   return (
     <View
       pointerEvents="box-none"
-      style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 30, elevation: 8 }}
+      style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 30 }}
     >
         <Reanimated.View
           pointerEvents={visible ? "auto" : "none"}
@@ -508,11 +508,6 @@ export function DrawerLineArt({
             // как капсула ввода и кнопки моделей: панель на том же уровне
             // поверхности, поэтому в открытом виде заметно выделяется
             backgroundColor: theme.surface,
-            elevation: 14,
-            shadowColor: "#000",
-            shadowOpacity: 0.45,
-            shadowRadius: 22,
-            shadowOffset: { width: 10, height: 0 },
             paddingTop: insets.top + 18,
             paddingBottom: insets.bottom + 12,
           }, slideStyle]}

@@ -257,14 +257,10 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const drawerW = L.tablet ? 320 : Math.min(320, Math.round(screenW - 64));
   const drawerProg = useSharedValue(0);
   const drawerStyle = useAnimatedStyle(() => ({
-  transform: [
-    { translateX: (drawerW || 0) * drawerProg.value },
-    // окно сжимается по вертикали на пару процентов — сверху и снизу
-    // открывается полоса поверхности, и окно читается карточкой
-    { scaleY: 1 - (tablet ? 0 : 0.03) * drawerProg.value },
-  ],
+  transform: [{ translateX: (drawerW || 0) * drawerProg.value }],
 }));
 // под окном — поверхность панели: сквозь скруглённые углы видно серый, а не чёрный
+const scrimStyle = useAnimatedStyle(() => ({ opacity: tablet ? 0 : drawerProg.value }));
 const rootStyle = useAnimatedStyle(() => ({
   backgroundColor: tablet
     ? "transparent"
@@ -2354,6 +2350,22 @@ const rootStyle = useAnimatedStyle(() => ({
           drawerStyle,
         ]}
       >
+      {/* Плавное затемнение вдоль кромки панели: плотный край у шва,
+          к экрану — в ноль. Никаких полос, только тень. */}
+      {tablet ? null : (
+        <Reanimated.View
+          pointerEvents="none"
+          style={[{ position: "absolute", left: 0, top: 0, bottom: 0, width: 34, zIndex: 45 }, scrimStyle]}
+        >
+          <LinearGradient
+            colors={["rgba(0,0,0,0.62)", "rgba(0,0,0,0.28)", "rgba(0,0,0,0)"]}
+            locations={[0, 0.45, 1]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={{ flex: 1 }}
+          />
+        </Reanimated.View>
+      )}
       {/* шапка-минимум (вариант B): бургер + название + новый чат.
           Модель/конфиг/сессии живут в боковой панели. */}
       <View
