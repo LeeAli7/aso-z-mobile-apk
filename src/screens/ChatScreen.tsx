@@ -245,8 +245,17 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // Шторка — только телефон. На планшете её роль играет окно сессий в оболочке.
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [search, setSearch] = useState("");
+  // Размеры окна нужны уже на этапе объявления анимаций (иначе worklet
+  // захватывает переменную до её инициализации и получает undefined).
+  const { width: screenW, height: screenH } = useWindowDimensions();
+  const tablet = screenW >= 720;
+  const L = computeWindows(screenW);
+  const chatW = L.tablet ? L.columnW : Math.round(screenW);
+  // Ширина телефонной панели: не впритык к экрану, справа остаётся полоса
+  // окна, на которой читается скруглённый угол.
+  const drawerW = L.tablet ? 320 : Math.min(320, Math.round(screenW - 64));
   const drawerProg = useSharedValue(0);
-  const drawerStyle = useAnimatedStyle(() => ({ transform: [{ translateX: drawerW * drawerProg.value }] }));
+  const drawerStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (drawerW || 0) * drawerProg.value }] }));
   // «Выкус» угла: в покое он цвета фона (не виден), при открытой панели —
   // цвета панели, поэтому угол окна читается скруглённым.
   // Шапка чата гаснет вместе с выездом панели: иначе её кнопка-меню
@@ -360,11 +369,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // морф чип→окно: один прогресс на кнопку и окно (как у выбора модели)
   const bgProg = useSharedValue(0);
   const chipStyle = useAnimatedStyle(() => ({ opacity: 1 - bgProg.value }));
-  const { width: screenW, height: screenH } = useWindowDimensions();
   // Планшет: панель слева постоянная, чат справа. Порог 720 — уже сложенные
   // планшеты в портрете (TECNO PAD, iPad mini), где телефонная раскладка
   // оставляла пустые поля по бокам.
-  const tablet = screenW >= 720;
 
   // Фактическая ширина чата: на планшете это окно минус панель. Раньше пузыри
   // считались от ширины экрана и уезжали под панель — текст обрезался справа.
@@ -374,11 +381,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // раз из ширины экрана (computeWindows) и совпадает с шириной самого окна.
   // Поэтому выезд сессий ничего не пересобирает — едет только окно, а кнопка
   // модели и пузыри остаются на своих местах.
-  const L = computeWindows(screenW);
-  const chatW = L.tablet ? L.columnW : Math.round(screenW);
   // Ширина телефонной панели. Не впритык к экрану: справа остаётся полоса
   // чата, на которой и читается скруглённый угол окна.
-  const drawerW = L.tablet ? 320 : Math.min(320, Math.round(screenW - 64));
 
   useEffect(() => {
     drawerProg.value = withTiming(drawerOpen && !tablet ? 1 : 0, {
