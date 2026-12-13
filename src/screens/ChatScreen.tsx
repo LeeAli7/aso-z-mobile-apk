@@ -274,6 +274,12 @@ const rootStyle = useAnimatedStyle(() => ({
   // «открыто» в общем значении: по нему жест возвращает панель на место,
   // если свайп сорвался (список перехватил касание) — иначе окно застревало.
   const openS = useSharedValue(0);
+  // runOnJS принимает только функцию, объявленную на JS-потоке: инлайн-стрелка
+  // падала с "Locally defined function passed to scheduleOnRN".
+  const settleDrawer = useCallback((v: boolean) => {
+    console.log("[drawer] свайп:", v ? "открыть" : "закрыть");
+    setDrawerOpen(v);
+  }, []);
   const drawerPan = useMemo(
     () =>
       Gesture.Pan()
@@ -293,10 +299,7 @@ const rootStyle = useAnimatedStyle(() => ({
             duration: 280,
             easing: REasing.bezier(0.22, 0.68, 0.2, 1),
           });
-          runOnJS((v: boolean) => {
-            console.log("[drawer] свайп:", v ? "открыть" : "закрыть");
-            setDrawerOpen(v);
-          })(want);
+          runOnJS(settleDrawer)(want);
         })
         .onFinalize((_e, ok) => {
           // сорванный жест — возвращаемся туда, где были, без «дёрганья»
@@ -307,7 +310,7 @@ const rootStyle = useAnimatedStyle(() => ({
             });
           }
         }),
-    [tablet, drawerW],
+    [tablet, drawerW, settleDrawer],
   );
 
   const [sessionMenuTarget, setSessionMenuTarget] = useState<Session | null>(null);
