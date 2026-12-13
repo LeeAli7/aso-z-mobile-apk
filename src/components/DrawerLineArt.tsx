@@ -371,29 +371,7 @@ export function DrawerLineArt({
 
   const panelBody = (
     <>
-            {/* Главное действие — белая капсула. Панель закрывается свайпом. */}
-            <View style={{ flexDirection: "row", alignItems: "center", marginHorizontal: 22 }}>
-              <Pressable
-                onPress={onNewChat}
-                style={({ pressed }) => ({
-                  flex: 1,
-                  height: 50,
-                  borderRadius: 25,
-                  backgroundColor: pressed ? theme.accentHi : theme.accent,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 8,
-                })}
-                accessibilityRole="button"
-                accessibilityLabel={t("newSession")}
-              >
-                <AppIcon name="plus" color={theme.onAccent} size={18} />
-                <Text style={{ color: theme.onAccent, fontSize: 16, fontWeight: "600" }}>{t("newSession")}</Text>
-              </Pressable>
-            </View>
-
-            <View style={{ height: 26 }} />
+            <View style={{ height: 8 }} />
 
             {DEPTS.map((d) => row(d.icon, d.title, () => onNavigate(d.route)))}
 
@@ -494,7 +472,7 @@ export function DrawerLineArt({
   return (
     <View
       pointerEvents="box-none"
-      style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 30 }}
+      style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 4 }}
     >
         <Reanimated.View
           pointerEvents={visible ? "auto" : "none"}
@@ -507,12 +485,32 @@ export function DrawerLineArt({
             // как капсула ввода и кнопки моделей: панель на том же уровне
             // поверхности, поэтому в открытом виде заметно выделяется
             backgroundColor: theme.surface,
-            borderTopRightRadius: 26,
-            borderBottomRightRadius: 26,
             paddingTop: insets.top + 18,
             paddingBottom: insets.bottom + 12,
           }, slideStyle]}
         >
+            {/* Главное действие — белая капсула: стоит на месте, не уезжает
+                при прокрутке списка, поэтому затемнение под ней чистое. */}
+            <View style={{ flexDirection: "row", alignItems: "center", marginHorizontal: 22, marginBottom: 16 }}>
+              <Pressable
+                onPress={onNewChat}
+                style={({ pressed }) => ({
+                  flex: 1,
+                  height: 50,
+                  borderRadius: 25,
+                  backgroundColor: pressed ? theme.accentHi : theme.accent,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                })}
+                accessibilityRole="button"
+                accessibilityLabel={t("newSession")}
+              >
+                <AppIcon name="plus" color={theme.onAccent} size={18} />
+                <Text style={{ color: theme.onAccent, fontSize: 16, fontWeight: "600" }}>{t("newSession")}</Text>
+              </Pressable>
+            </View>
           <View style={{ flex: 1 }}>
             <ScrollView
               bounces={false}
@@ -522,11 +520,16 @@ export function DrawerLineArt({
             >
               {panelBody}
             </ScrollView>
-            {/* Список не обрывается линией у поиска — уходит в серый плавно */}
+            {/* Плавные переходы сверху и снизу, как у шапки чата: короткие */}
+            <LinearGradient
+              pointerEvents="none"
+              colors={[theme.surface, theme.surface + "00"]}
+              style={{ position: "absolute", top: 0, left: 0, right: 0, height: 20 }}
+            />
             <LinearGradient
               pointerEvents="none"
               colors={[theme.surface + "00", theme.surface]}
-              style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 34 }}
+              style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 20 }}
             />
           </View>
           {/* Поиск живёт в собственном футере: раньше кружок лежал поверх

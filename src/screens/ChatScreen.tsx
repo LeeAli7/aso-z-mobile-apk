@@ -263,6 +263,14 @@ export function ChatScreen({ navigation }: { navigation: any }) {
 const rootStyle = useAnimatedStyle(() => ({
   backgroundColor: tablet ? "transparent" : theme.bg,
 }));
+// Скругление окна чата рисуем дугой поверх: вид со сдвигом Android
+// обрезает по несдвинутой рамке, поэтому borderRadius на самом окне
+// давал серые клинья в правом краю. Здесь — чистые дуги у шва.
+const CORNER = 26;
+const cornerStyle = useAnimatedStyle(() => ({
+  opacity: tablet ? 0 : drawerProg.value,
+  transform: [{ translateX: (drawerW || 0) * drawerProg.value }],
+}));
   // Панель открывается и закрывается свайпом влево-вправо по экрану:
   // палец тянет окно, отпускание доводит до конца или возвращает назад.
   const drawerStart = useSharedValue(0);
@@ -2354,8 +2362,8 @@ const rootStyle = useAnimatedStyle(() => ({
   const cronSessions = sessionList.filter((x) => !!x.cron);
 
   return (
-    <GestureDetector gesture={drawerPan}>
     <Reanimated.View style={[{ flex: 1 }, rootStyle]}>
+      <GestureDetector gesture={drawerPan}>
       <Reanimated.View
         style={[
           {
@@ -2396,7 +2404,14 @@ const rootStyle = useAnimatedStyle(() => ({
         >
           {tablet ? null : (
             <Pressable
-              onPressIn={() => setDrawerOpen(true)}
+              onPressIn={() => {
+                setDrawerOpen(true);
+                targetS.value = 1;
+                drawerProg.value = withTiming(1, {
+                  duration: 300,
+                  easing: REasing.bezier(0.22, 0.68, 0.2, 1),
+                });
+              }}
               hitSlop={6}
               accessibilityLabel={t("sessions")}
               style={({ pressed }) => ({
@@ -3305,7 +3320,23 @@ const rootStyle = useAnimatedStyle(() => ({
         )}
       </Sheet>
       </Reanimated.View>
+      </GestureDetector>
 
+      {/* Углы окна чата: дуги цвета панели лежат поверх окна у шва.
+          Так окно выглядит скруглённой карточкой, а панель — под ним. */}
+      {tablet ? null : (
+        <Reanimated.View
+          pointerEvents="none"
+          style={[{ position: "absolute", left: 0, top: 0, bottom: 0, width: CORNER, zIndex: 15 }, cornerStyle]}
+        >
+          <Svg width={CORNER} height={CORNER} style={{ position: "absolute", top: 0, left: 0 }}>
+            <SvgPath d={`M0 0 L0 ${CORNER} A${CORNER} ${CORNER} 0 0 1 ${CORNER} 0 Z`} fill={theme.surface} />
+          </Svg>
+          <Svg width={CORNER} height={CORNER} style={{ position: "absolute", bottom: 0, left: 0 }}>
+            <SvgPath d={`M0 ${CORNER} L0 0 A${CORNER} ${CORNER} 0 0 0 ${CORNER} ${CORNER} Z`} fill={theme.surface} />
+          </Svg>
+        </Reanimated.View>
+      )}
       {/* Шторка телефона: перо, отделы, поиск и сессии — всё как было. */}
       {tablet ? null : (
         <DrawerLineArt
@@ -3338,7 +3369,6 @@ const rootStyle = useAnimatedStyle(() => ({
         />
       )}
     </Reanimated.View>
-    </GestureDetector>
   );
 }
 
