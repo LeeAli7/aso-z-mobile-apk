@@ -122,37 +122,19 @@ export function ModelPickerPopover({
   const leftTo = Math.max(8, Math.min(anchor.x + anchor.w - W, screenW - W - 8));
 
   // ── Геометрия морфа ────────────────────────────────────────────────
-  // Окно ВСЕГДА имеет конечные габариты (W × winH) и стоит на конечном месте
-  // (leftTo, anchor.y). Из кнопки оно «растёт» только transform'ом: scale +
-  // translate, посчитанными так, что при p=0 рамка ровно совпадает с
-  // прямоугольником кнопки, а при p=1 — с конечным окном.
-  //
-  // Раньше здесь анимировались left / width / height. Это layout-свойства:
-  // каждый кадр Yoga пересчитывал всю рамку вместе со ScrollView и строками,
-  // и на телефоне, и на планшете окно дёргалось при открытии и закрытии.
-  // transform и opacity живут на UI-потоке и раскладку не трогают вовсе.
-  //
-  // Геометрия при этом та же: left/width/height менялись линейно по p —
-  // ровно это и даёт translate + scale относительно центра.
-  const cxTo = leftTo + W / 2;
-  const cyTo = anchor.y + winH / 2;
-  const sx0 = Math.min(1, Math.max(0.001, anchor.w / W));
-  const sy0 = Math.min(1, Math.max(0.001, anchor.h / winH));
-  // смещение центра: из центра кнопки — в центр конечного окна
-  const dx0 = anchor.x + anchor.w / 2 - cxTo;
-  const dy0 = anchor.y + anchor.h / 2 - cyTo;
-
+  // Рамка окна растёт от прямоугольника кнопки: правый и верхний края
+  // неподвижны (кнопка «расширяется» влево и вниз, как и задумано макетом),
+  // r 26 → 20. Содержимое при этом имеет РАЗ И НАВСЕГДА конечные габариты
+  // (W × winH) и прижато к правому верхнему углу рамки — его обрезает
+  // растущий clip, а не оно само. Поэтому ни текст, ни строки не тянутся и
+  // не пересобираются: анимируются только left/width/height одной рамки.
   const win = useAnimatedStyle(() => {
     const q = p.value;
-    // translate применяется после scale (порядок в массиве), поэтому
-    // коэффициент (1 - q) — в экранных пикселях, без масштабирования
     return {
-      transform: [
-        { translateX: dx0 * (1 - q) },
-        { translateY: dy0 * (1 - q) },
-        { scaleX: sx0 + (1 - sx0) * q },
-        { scaleY: sy0 + (1 - sy0) * q },
-      ],
+      left: leftTo + (anchor.x - leftTo) * (1 - q),
+      width: anchor.w + (W - anchor.w) * q,
+      height: anchor.h + (winH - anchor.h) * q,
+      borderRadius: 26 + (20 - 26) * q,
     };
   });
   const shell = useAnimatedStyle(() => ({ opacity: p.value > 0.001 ? 1 : 0 }));
@@ -192,23 +174,17 @@ export function ModelPickerPopover({
         collapsable={false}
         style={[
           {
-            position: "absolute", top: anchor.y, left: leftTo,
-            // конечные габариты сразу: раскладка считается один раз, а «рост из
-            // кнопки» делает transform. Стартовый transform тут же — пока
-            // Reanimated не применил стиль (на Android это кадр-два), окно уже
-            // стоит на кнопке и не мелькает во весь экран.
-            width: W, height: winH, borderRadius: 20,
+            // стартовый кадр совпадает с кнопкой: пока Reanimated не применил
+            // анимированный стиль, окно не мелькает во весь экран
+            position: "absolute", top: anchor.y, left: anchor.x,
+            width: anchor.w, height: anchor.h, borderRadius: 26,
             backgroundColor: theme.surface2, overflow: "hidden",
-            transform: [
-              { translateX: dx0 },
-              { translateY: dy0 },
-              { scaleX: sx0 },
-              { scaleY: sy0 },
-            ],
           },
           win,
         ]}
       >
+        {/* содержимое конечных габаритов: его обрезает растущая рамка */}
+        <View style={{ position: "absolute", top: 0, right: 0, width: W, height: winH }}>
         <Pressable
           onPress={onClose}
           style={{ height: HEAD, flexDirection: "row", alignItems: "center", paddingHorizontal: 14, gap: 8 }}
@@ -335,6 +311,7 @@ export function ModelPickerPopover({
           </View>
           </Reanimated.View>
         </Reanimated.View>
+        </View>
       </Reanimated.View>
 
       {/* ── окно 2: параметр, только когда строка открыта ── */}

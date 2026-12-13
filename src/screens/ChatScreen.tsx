@@ -624,7 +624,13 @@ const cornerStyle = useAnimatedStyle(() => ({
   // побеждал последний, и сдвиг колонки молча пропадал.
   const colStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateX: ((winP ? winP.value : 0) * L.colShift) + (drawerW || 0) * drawerProg.value },
+      {
+        translateX: L.tablet
+          // колонка фиксированной ширины: центрируем её в ВИДИМОЙ части окна
+          // (окно чата само уезжает на sessionsW + gap при открытии сессий)
+          ? (L.chatW - (L.sessionsW + L.gap) * (winP ? winP.value : 0) - L.columnW) / 2
+          : (drawerW || 0) * drawerProg.value,
+      },
     ],
   }));
 
@@ -637,11 +643,28 @@ const cornerStyle = useAnimatedStyle(() => ({
       pillBoxRef.current = { x, y, w, h };
     });
   }, []);
+  // Поповеры живут в системе координат колонки, а measureInWindow отдаёт
+  // экранные. На планшете колонка центрируется в окне и едет вместе с
+  // сессиями — без поправки окно выбора модели открывалось «фиг знает
+  // откуда». Смещение считаем той же формулой, что и colStyle.
+  const toColSpace = useCallback(
+    (b: { x: number; y: number; w: number; h: number }) => {
+      if (!L.tablet) {
+        const dx = (drawerW || 0) * drawerProg.value;
+        const dy = 8 * drawerProg.value;
+        return { x: b.x - dx, y: b.y - dy, w: b.w, h: b.h };
+      }
+      const pv = winP ? winP.value : 0;
+      const colX = L.railW + L.pad + (L.chatW + (L.sessionsW + L.gap) * pv - L.columnW) / 2;
+      return { x: b.x - colX, y: b.y - L.pad, w: b.w, h: b.h };
+    },
+    [winP, drawerW, drawerProg, L],
+  );
   const openPicker = useCallback(() => {
     // открываем в тот же кадр, геометрия уже известна
-    setPillBox(pillBoxRef.current);
+    setPillBox(toColSpace(pillBoxRef.current));
     setModelPickerOpen(true);
-  }, []);
+  }, [toColSpace]);
 
   // Кэш габаритов чипа — как у пилюли модели: measureInWindow давал
   // открытие на кадр-два позже касания, из-за этого окно «дёргалось».
@@ -659,7 +682,7 @@ const cornerStyle = useAnimatedStyle(() => ({
   }, []);
 
   const openBg = useCallback(() => {
-    setChipBox(chipBoxRef.current);
+    setChipBox(toColSpace(chipBoxRef.current));
     bgProg.value = withTiming(1, { duration: 240, easing: REasing.bezier(0.16, 0.84, 0.24, 1) });
     setBgOpen(true);
     void (async () => {
@@ -676,7 +699,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         /* реестр недоступен — показываем то, что уже знаем */
       }
     })();
-  }, []);
+  }, [toColSpace, bgProg]);
 
   // Индикатор фоновых задач: раньше считал только стримы чата,
   // а runtime/cron делегирование из реестра не попадали в цифру.
@@ -2584,7 +2607,7 @@ const cornerStyle = useAnimatedStyle(() => ({
           {
             flex: 1,
             width: chatW,
-            alignSelf: tablet ? "center" : "flex-start",
+            alignSelf: "flex-start",
             zIndex: 10,
             backgroundColor: tablet ? "transparent" : theme.bg,
           },

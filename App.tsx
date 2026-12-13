@@ -192,13 +192,17 @@ function RootNav() {
   const gripStyle = useAnimatedStyle(() => ({
     left: L.baseLeft + (L.sessionsW + L.gap) * p.value - 9,
   }));
-  // Окно сессий стоит на месте: ни левый край, ни ширина не меняются, поэтому
-  // сообщения не пересобираются на каждом кадре (от этого «дёргался» текст).
-  // Окно сессий ложится сверху и схлопывается своим правым краем, а колонка
-  // текста просто уезжает вправо на colShift * p.
+  // Окно сессий стоит на месте и схлопывается своим правым краем; окно чата
+  // едет вправо на ту же величину и потому НИКОГДА не пересекается с ним —
+  // зазор между окнами сохраняется на всём протяжении анимации. Текст внутри
+  // чата не пересобирается: колонка постоянной ширины сдвигается только
+  // transform'ом (см. ChatScreen colStyle).
   const sessionBoxStyle = useAnimatedStyle(() => ({
     width: L.sessionsW * p.value,
     opacity: p.value <= 0.001 ? 0 : 1,
+  }));
+  const chatBoxStyle = useAnimatedStyle(() => ({
+    left: L.baseLeft + (L.sessionsW + L.gap) * p.value,
   }));
 
   const navTheme = {
@@ -349,7 +353,6 @@ function RootNav() {
                 top: L.pad,
                 bottom: L.pad,
                 right: L.pad,
-                left: L.baseLeft,
                 borderRadius: 22,
                 backgroundColor: theme.bg,
                 borderWidth: 1,
@@ -357,6 +360,7 @@ function RootNav() {
                 overflow: "hidden",
                 zIndex: 2,
               },
+              chatBoxStyle,
             ]}
           >
             <WinProvider value={p}>{stack}</WinProvider>
