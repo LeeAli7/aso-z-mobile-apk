@@ -465,15 +465,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return s.id;
   }, [saveState]);
 
-  // Повторное «Новый чат» при уже открытом пустом чате не создаёт ещё один:
-  // возвращаем текущую. Пустой = нет ни одного сообщения (кроме системных)
-  // и пользователь не переименовывал её вручную.
+  // Повторное «Новый чат» не плодит пустые сессии: если пустая (без единого
+  // сообщения, не крон и не переименованная) уже есть — переключаемся на неё.
+  // Сначала смотрим на активную, потом на самую свежую пустую в списке:
+  // «новая сессия уже открыта» — это и та, что в списке, а не только текущая.
   const newChatIfIdle = useCallback((): string => {
     const st = stateRef.current;
+    const idle = (x: Session) => !x.cron && !x.titleEdited && x.messages.length === 0;
     const cur = st.sessions.find((x) => x.id === st.activeSessionId);
-    if (cur && !cur.cron && !cur.titleEdited && cur.messages.length === 0) {
-      return cur.id;
-    }
+    if (cur && idle(cur)) return cur.id;
+    const spare = [...st.sessions].filter(idle).sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (spare) return spare.id;
     return newSession();
   }, [newSession]);
 

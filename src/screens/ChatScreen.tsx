@@ -1472,7 +1472,8 @@ const cornerStyle = useAnimatedStyle(() => ({
       const rest = raw.slice(cmd.length).trim();
       switch (cmd) {
         case "/new": {
-          const sid = newSession();
+          // Та же логика, что у кнопки: пустая сессия переиспользуется.
+          const sid = newChatIfIdle();
           setActive(sid);
           return "Новая сессия создана.";
         }
@@ -1556,7 +1557,7 @@ const cornerStyle = useAnimatedStyle(() => ({
           return null; // не команда
       }
     },
-    [newSession, setActive, allModels, model, switchModel],
+    [newChatIfIdle, setActive, allModels, model, switchModel],
   );
 
   const sendText = useCallback(

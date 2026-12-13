@@ -222,6 +222,11 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
 
   const panelBody = (
     <>
+            {/* Вне чатов панель — только навигация, и первым делом возврат в
+                сами чаты: без этой строки из Настроек в чат было не вернуться
+                ничем, кроме системной «назад». */}
+            {!chats ? row("chat", "Чаты", () => onNavigate("Main")) : null}
+
             {DEPTS.map((d) => row(d.icon, d.title, () => onNavigate(d.route)))}
 
             {!chats ? null : (<>

@@ -108,7 +108,9 @@ export function PhoneDrawer({
           // горизонтальный свайп по слайдеру или таблице тянул бы панель.
           if (closed && touchX.value > EDGE) return m.fail();
           const dirOk = closed ? dx > 0 : opened ? dx < 0 : true;
-          if (Math.abs(dx) > EDGE && Math.abs(dx) > Math.abs(dy) * 1.6 && dirOk) m.activate();
+          // Порог движения меньше кромки: палец уже у края, ждать ещё 44 px
+          // нечего — панель должна пойти сразу.
+          if (Math.abs(dx) > 24 && Math.abs(dx) > Math.abs(dy) * 1.6 && dirOk) m.activate();
           else if (Math.abs(dy) > 40) m.fail();
         })
         .onStart((e) => {
