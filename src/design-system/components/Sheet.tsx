@@ -169,8 +169,13 @@ export function Sheet({
       statusBarTranslucent
     >
       <View style={styles.root}>
-        {/* backdrop (анимированный) — тап закрывает */}
-        <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: theme.scrim, opacity: backdropOpacity }]}>
+        {/* backdrop (анимированный) — тап закрывает. Пока шторка закрыта,
+            слой не ловит тапы: прозрачный Modal поверх экрана иначе «вешал»
+            весь интерфейс, если анимация закрытия не доиграла. */}
+        <Animated.View
+          pointerEvents={visible ? "auto" : "none"}
+          style={[StyleSheet.absoluteFill, { backgroundColor: theme.scrim, opacity: backdropOpacity }]}
+        >
           <Pressable style={{ flex: 1 }} onPress={animateClose} accessibilityLabel="Закрыть" />
         </Animated.View>
 

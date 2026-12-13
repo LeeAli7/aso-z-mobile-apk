@@ -28,7 +28,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import { commit as hapticCommit, tap as hapticTap } from "../core/haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import Reanimated, { cancelAnimation, FadeIn, FadeOut, LinearTransition, interpolateColor, runOnJS, useSharedValue, useAnimatedStyle, withTiming, Easing as REasing } from "react-native-reanimated";
+import Reanimated, { cancelAnimation, FadeIn, FadeOut, LinearTransition, interpolateColor, runOnJS, useAnimatedReaction, useSharedValue, useAnimatedStyle, withTiming, Easing as REasing } from "react-native-reanimated";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
@@ -411,12 +411,23 @@ const cornerStyle = useAnimatedStyle(() => ({
     [tablet, drawerW, settleDrawer],
   );
   const stripGesture = useMemo(() => buildStripPan(), [buildStripPan]);
+  // Ручка живёт только когда окно реально уехало. Раньше её левый край ехал
+  // вместе с окном, а «ловить тапы» она начинала сразу по состоянию: при
+  // drawerOpen=true и prog≈0 прозрачная полоса накрывала весь экран и
+  // проглатывала все нажатия — «всё висит, кнопки не нажимаются».
+  const [stripLive, setStripLive] = useState(false);
+  useAnimatedReaction(
+    () => drawerProg.value > 0.985,
+    (cur, prev) => {
+      if (cur !== prev) runOnJS(setStripLive)(cur);
+    },
+  );
   const drawerStripStyle = useAnimatedStyle(() => ({
-    left: (drawerW || 0) * drawerProg.value,
+    left: drawerW || 0,
     // ручка ровно по карточке: полосы от укорочения окна не должны ловить тапы
     top: 8 * drawerProg.value,
     bottom: 8 * drawerProg.value,
-    opacity: drawerProg.value > 0.001 ? 1 : 0,
+    opacity: drawerProg.value > 0.985 ? 1 : 0,
   }));
 
   const [sessionMenuTarget, setSessionMenuTarget] = useState<Session | null>(null);
@@ -549,6 +560,12 @@ const cornerStyle = useAnimatedStyle(() => ({
   useEffect(() => {
     if (tablet) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      // Сначала клавиатура: на Android «назад» при открытом IME должен гасить
+      // её, а не закрывать панель под ней.
+      if (Keyboard.isVisible()) {
+        Keyboard.dismiss();
+        return true;
+      }
       if (drawerOpenRef.current) {
         Keyboard.dismiss();
         setDrawerOpen(false);
@@ -581,6 +598,12 @@ const cornerStyle = useAnimatedStyle(() => ({
       // капсула оказывалась под IME.
       Keyboard.dismiss();
       setKbH(0);
+    } else if (Platform.OS === "android" && Keyboard.isVisible()) {
+      // Панель закрыли, а клавиатура осталась (например выбрали сессию прямо
+      // из поиска). Высоту восстанавливаем по факту: иначе капсула ввода и
+      // кнопки уходят под IME и «ничего не нажимается».
+      const m = Keyboard.metrics?.();
+      setKbH(m ? m.height : 0);
     }
     // Жест и бургер сами запускают анимацию и выставляют targetS.
     // Раньше эффект тут же перебивал её своим withTiming 300 мс —
@@ -3521,7 +3544,7 @@ const cornerStyle = useAnimatedStyle(() => ({
       {tablet ? null : (
         <GestureDetector gesture={stripGesture}>
           <Reanimated.View
-            pointerEvents={drawerOpen ? "auto" : "none"}
+            pointerEvents={stripLive ? "auto" : "none"}
             style={[{ position: "absolute", top: 0, bottom: 0, right: 0, zIndex: 12 }, drawerStripStyle]}
           />
         </GestureDetector>

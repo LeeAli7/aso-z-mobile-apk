@@ -6,7 +6,7 @@
  * Крестик возвращает кружок.
  */
 import React, { useRef, useState } from "react";
-import { Pressable, TextInput } from "react-native";
+import { Keyboard, Pressable, TextInput } from "react-native";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -58,6 +58,9 @@ export function SearchFab({
     prog.value = withTiming(0, { duration: 200, easing: Easing.bezier(0.4, 0, 1, 1) });
     setOn(false);
     inputRef.current?.blur();
+    // Поле скрылось — клавиатуру гасим сами: иначе она остаётся висеть
+    // поверх панели, а она уже не считает её высоту.
+    Keyboard.dismiss();
   };
 
   return (

@@ -170,9 +170,14 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
     return () => clearTimeout(t);
   }, [visible]);
 
-  // Фильтр — тут, а не в ChatScreen: панель фильтрует свой список сама,
-  // и набор текста не трогает остальной экран.
-  const needle = q.trim().toLowerCase();
+  // Фильтр — тут, а не в ChatScreen: панель фильтрует свой список сама.
+  // Фильтруем с задержкой 140 мс: иначе каждый символ пересобирал все строки
+  // (иконки, SvgXml), и ввод заметно отставал от пальца.
+  const [needle, setNeedle] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setNeedle(q.trim().toLowerCase()), 140);
+    return () => clearTimeout(t);
+  }, [q]);
   const shownSessions = needle ? sessions.filter((s) => (s.name ?? "").toLowerCase().includes(needle)) : sessions;
   const shownCron = needle ? cronSessions.filter((s) => (s.name ?? "").toLowerCase().includes(needle)) : cronSessions;
 
@@ -331,7 +336,7 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
           <View style={{ flex: 1 }}>
             <ScrollView
               bounces={false}
-              keyboardShouldPersistTaps="handled"
+              keyboardShouldPersistTaps="never"
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingBottom: 28 }}
             >
