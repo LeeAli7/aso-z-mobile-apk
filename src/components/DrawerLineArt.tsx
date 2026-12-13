@@ -8,12 +8,9 @@
  * Никакого стекла, свечений и полупрозрачных слоёв: чёрный фон,
  * белые иконки, серый вторичный текст.
  */
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
-  Animated,
-  Easing,
   Keyboard,
-  Modal,
   Pressable,
   ScrollView,
   Text,
@@ -65,10 +62,9 @@ const DEPTS: { key: string; title: string; icon: AppIconName; route: string }[] 
   { key: "settings", title: "Настройки", icon: "settings", route: "Settings" },
 ];
 
-export function DrawerLineArt({
+export const DrawerLineArt = React.memo(function DrawerLineArt({
   width = 320,
   visible,
-  onClose,
   theme,
   t,
   models,
@@ -81,23 +77,12 @@ export function DrawerLineArt({
   streaming,
   activeId,
   onSelectSession,
-  onRename,
-  onDelete,
   cronSessions = [],
   onSessionMenu,
-  onPin,
-  mode = "drawer",
-  collapsed = false,
-  railWidth = 320,
-  onToggleCollapse,
 }: {
-  /** ширина телефонной панели (планшетная рельса считается отдельно) */
+  /** ширина телефонной панели */
   width?: number;
-  /** 0 — закрыта, 1 — открыта. Один и тот же прогресс двигает и окно чата:
-      панель и окно ходят синхронно, одним жестом, без догоняний. */
-  prog: SharedValue<number>;
   visible: boolean;
-  onClose: () => void;
   theme: any;
   t: (k: any) => string;
   models: ModelInfo[];
@@ -111,19 +96,10 @@ export function DrawerLineArt({
   streaming?: Record<string, boolean>;
   activeId?: string | null;
   onSelectSession: (id: string) => void;
-  onRename: (id: string) => void;
-  onDelete: (id: string) => void;
   /** Сессии автозадач — отдельный раздел, не мешаются с ручными чатами. */
   cronSessions?: Session[];
-  /** "rail" — панель стоит на месте (планшет), без выезда и затемнения. */
-  mode?: "drawer" | "rail";
-  /** Только иконки (76 px), без подписей. */
-  collapsed?: boolean;
-  railWidth?: number;
-  onToggleCollapse?: () => void;
   /** Долгое нажатие по сессии — мини-окно действий. */
   onSessionMenu?: (s: Session, point?: { x: number; y: number }) => void;
-  onPin?: (s: Session) => void;
 }) {
   const insets = useSafeAreaInsets();
   const W = width;
@@ -170,230 +146,35 @@ export function DrawerLineArt({
     </Pressable>
   );
 
-  // Панель показываем сразу, список сессий — следующим кадром. Иначе на
-  // открытии монтируется весь список (иконки, строки) и панель «думает».
+  // Панель показываем сразу, список сессий — когда окно уже уехало. Иначе на
+  // открытии монтируется весь список (иконки, строки) посреди анимации.
   const [listOn, setListOn] = useState(false);
+  // Номер открытия: по нему поле поиска пересоздаётся свёрнутым, но только
+  // в момент открытия — на закрытии оно больше не схлопывается на глазах.
+  const [searchSeq, setSearchSeq] = useState(0);
   useEffect(() => {
     if (visible) {
-      // 170 мс: панель выезжает, и вместо пустоты видно скелетон с бликом —
-      // список подставляется уже на месте, без «прыжка» из ничего.
-      const t = setTimeout(() => setListOn(true), 170);
+      setSearchSeq((n) => n + 1);
+      setQ("");
+      // 290 мс: окно уже на месте, строки появляются без «прыжка» из пустоты.
+      const t = setTimeout(() => setListOn(true), 290);
       return () => clearTimeout(t);
     }
-    // На закрытии снимаем список только ПОСЛЕ выезда: иначе вместо сессий
-    // на глазах появлялись пять полосок-скелетона.
-    const t = setTimeout(() => setListOn(false), 320);
+    // На закрытии снимаем список только ПОСЛЕ выезда окна: иначе вместо
+    // сессий на глазах появлялись полоски-скелетона.
+    const t = setTimeout(() => {
+      setListOn(false);
+      setModelsExpanded(false);
+      setQ("");
+    }, 320);
     return () => clearTimeout(t);
   }, [visible]);
-
-  // Закрыли панель — свернуть дерево моделей и снять фильтр, иначе следующее
-  // открытие показывает не чаты, а список моделей и обрезанный список.
-  useEffect(() => {
-    if (visible) return;
-    setModelsExpanded(false);
-    setQ("");
-  }, [visible]);
-
-  // ── Планшет: панель в потоке, иконки закреплены ──────────────────────
-  // Иконки НИКОГДА не двигаются и не перерисовываются между состояниями:
-  // меняется только ширина (обрезка справа) и прозрачность подписей.
-  // Поэтому раскрытие читается как «выехали подписи», а не как «моргнули иконки».
-  const railW = useSharedValue(collapsed ? 76 : railWidth);
-  const labelOp = useSharedValue(collapsed ? 0 : 1);
-  const extraOp = useSharedValue(collapsed ? 0 : 1);
-  const extraY = useSharedValue(collapsed ? 8 : 0);
-  const chev = useSharedValue(collapsed ? 0 : 180);
-  const curve = REasing.bezier(0.22, 0.68, 0.2, 1);
-
-  useEffect(() => {
-    if (mode !== "rail") return;
-    if (!collapsed) {
-      railW.value = withTiming(railWidth, { duration: 300, easing: curve });
-      labelOp.value = withDelay(90, withTiming(1, { duration: 200, easing: REasing.out(REasing.quad) }));
-      extraOp.value = withDelay(170, withTiming(1, { duration: 190, easing: REasing.out(REasing.quad) }));
-      extraY.value = withDelay(170, withTiming(0, { duration: 190, easing: curve }));
-      chev.value = withTiming(180, { duration: 300, easing: curve });
-    } else {
-      labelOp.value = withTiming(0, { duration: 110, easing: REasing.in(REasing.quad) });
-      extraOp.value = withTiming(0, { duration: 110, easing: REasing.in(REasing.quad) });
-      extraY.value = withTiming(8, { duration: 110 });
-      railW.value = withDelay(90, withTiming(76, { duration: 220, easing: curve }));
-      chev.value = withDelay(90, withTiming(0, { duration: 220, easing: curve }));
-    }
-  }, [collapsed, railWidth, mode]);
-
-  const railStyle = useAnimatedStyle(() => ({ width: railW.value }));
-  const capStyle = useAnimatedStyle(() => ({ width: Math.max(44, railW.value - 32) }));
-  const labelStyle = useAnimatedStyle(() => ({ opacity: labelOp.value }));
-  const extraStyle = useAnimatedStyle(() => ({ opacity: extraOp.value, transform: [{ translateY: extraY.value }] }));
-  const chevStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${chev.value}deg` }] }));
-
-  const railRow = (icon: any, title: string, onPress: () => void) => (
-    <Pressable
-      key={title}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        height: 50,
-        paddingHorizontal: 16,
-        flexDirection: "row",
-        alignItems: "center",
-        opacity: pressed ? 0.55 : 1,
-      })}
-      accessibilityLabel={title}
-    >
-      <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-        <AppIcon name={icon} color={theme.dim} size={21} />
-      </View>
-      <Reanimated.View style={labelStyle}>
-        <Text style={{ color: theme.text, fontSize: 15, marginLeft: 10 }}>{title}</Text>
-      </Reanimated.View>
-    </Pressable>
-  );
-
-  if (mode === "rail") {
-    return (
-      <Reanimated.View style={[{ backgroundColor: theme.bg, borderRightWidth: 1, borderRightColor: theme.border, overflow: "hidden" }, railStyle]}>
-        {/* знак — на своём месте в обоих состояниях */}
-        <View
-          style={{
-            marginTop: insets.top + 10,
-            marginLeft: 16,
-            height: 26,
-            flexDirection: "row",
-            alignItems: "center",
-          }}
-        >
-          <View style={{ width: 26, height: 26, borderRadius: 8, backgroundColor: theme.text, alignItems: "center", justifyContent: "center" }}>
-            <Text style={{ color: theme.bg, fontSize: 13, fontWeight: "600" }}>A</Text>
-          </View>
-          <Reanimated.View style={labelStyle}>
-            <Text style={{ color: theme.text, fontSize: 14, fontFamily: fonts.sansDemi, marginLeft: 10 }}>Aso</Text>
-          </Reanimated.View>
-        </View>
-
-        {/* новый чат: белая капсула растёт вправо, плюс стоит на месте */}
-        <Pressable onPress={onNewChat} accessibilityLabel={t("newSession")} style={({ pressed }) => ({ marginTop: 16, marginLeft: 16, opacity: pressed ? 0.9 : 1 })}>
-          <Reanimated.View
-            style={[
-              capStyle,
-              { height: 44, borderRadius: 14, backgroundColor: theme.text, flexDirection: "row", alignItems: "center" },
-            ]}
-          >
-            <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-              <AppIcon name="plus" color={theme.bg} size={20} strokeWidth={2.2} />
-            </View>
-            <Reanimated.View style={labelStyle}>
-              <Text numberOfLines={1} style={{ color: theme.bg, fontSize: 15, fontWeight: "600", marginLeft: 2 }}>{t("newSession")}</Text>
-            </Reanimated.View>
-          </Reanimated.View>
-        </Pressable>
-
-        <View style={{ marginTop: 12 }}>
-          {DEPTS.map((d) => railRow(d.icon, d.title, () => onNavigate(d.route)))}
-        </View>
-
-        {/* дальше — только «раскрытая» часть: модель, поиск, чаты */}
-        <Reanimated.View pointerEvents={collapsed ? "none" : "auto"} style={[{ flex: 1, marginTop: 10 }, extraStyle]}>
-          <Pressable
-            onPress={() => setModelsExpanded((v) => !v)}
-            style={({ pressed }) => ({ height: 40, paddingHorizontal: 16, justifyContent: "center", opacity: pressed ? 0.55 : 1 })}
-          >
-            <Text numberOfLines={1} style={{ color: theme.dim, fontSize: 13 }}>
-              {models.length ? "Модель · " + modelName : "Модель не выбрана"}
-            </Text>
-          </Pressable>
-
-          {modelsExpanded
-            ? models.map((m) => {
-                const on = currentModelName === m.modelName;
-                return (
-                  <Pressable
-                    key={m.modelName}
-                    onPress={() => onSelectModel(m)}
-                    style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, height: 40, paddingHorizontal: 16, opacity: pressed ? 0.55 : 1 })}
-                  >
-                    <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: on ? theme.text : "transparent" }} />
-                    <Text numberOfLines={1} style={{ flex: 1, color: on ? theme.text : theme.dim, fontSize: 14 }}>{m.displayName}</Text>
-                  </Pressable>
-                );
-              })
-            : null}
-
-          <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 8, marginHorizontal: 16 }} />
-
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, height: 38 }}>
-            <AppIcon name="search" color={theme.dim} size={18} />
-            <TextInput
-              value={q}
-              onChangeText={setQ}
-              placeholder="Поиск"
-              placeholderTextColor={theme.dim}
-              style={{ flex: 1, fontSize: 14.5, color: theme.text, paddingVertical: 2 }}
-            />
-          </View>
-
-          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 16 }} showsVerticalScrollIndicator={false}>
-            {!listOn
-              ? [186, 232, 154, 208, 172].map((w, i) => (
-                  <View key={i} style={{ height: 40, paddingHorizontal: 16, justifyContent: "center" }}>
-                    <Shimmer w={w} color={theme.card} delay={i * 90} />
-                  </View>
-                ))
-              : [
-                  { key: "chats", title: "", list: sessions },
-                  { key: "cron", title: "Кроны", list: cronSessions },
-                ].map((section) => (
-                  <View key={section.key}>
-                    {!!section.title && !!section.list.length && (
-                      <Text style={{ color: theme.mute, fontSize: 11, fontWeight: "600", letterSpacing: 0.8, textTransform: "uppercase", paddingHorizontal: 16, paddingTop: 12, paddingBottom: 2 }}>
-                        {section.title}
-                      </Text>
-                    )}
-                    {section.list.map((sn) => {
-                      const on = sn.id === activeId;
-                      return (
-                        <Pressable
-                          key={sn.id}
-                          onPress={() => onSelectSession(sn.id)}
-                          onLongPress={(e: any) => {
-                            const ne = e?.nativeEvent ?? {};
-                            onSessionMenu?.(sn, { x: ne.pageX ?? 0, y: ne.pageY ?? 0 });
-                          }}
-                          delayLongPress={320}
-                          style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40, paddingHorizontal: 16, opacity: pressed ? 0.55 : 1 })}
-                        >
-                          {!!sn.pinned && <AppIcon name="pin" color={theme.dim} size={13} />}
-                          {!!sn.cron && <AppIcon name="clock" color={theme.mute} size={13} />}
-                          {streaming?.[sn.id] ? <ApertureSpin size={12} color={theme.text} cycle={1080} min={0.14} /> : null}
-                          <Text numberOfLines={1} style={{ flex: 1, color: on ? theme.text : theme.dim, fontSize: 14.5, fontWeight: on ? "600" : "400" }}>
-                            {sn.name}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                ))}
-          </ScrollView>
-        </Reanimated.View>
-
-        <Pressable
-          onPress={onToggleCollapse}
-          style={({ pressed }) => ({ alignSelf: "flex-start", marginLeft: 16, marginBottom: insets.bottom + 8, width: 44, height: 44, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.5 : 1 })}
-          accessibilityLabel={collapsed ? "Развернуть панель" : "Свернуть панель"}
-        >
-          <Reanimated.View style={chevStyle}>
-            <AppIcon name="chevron-right" color={theme.text} size={18} />
-          </Reanimated.View>
-        </Pressable>
-      </Reanimated.View>
-    );
-  }
 
   // Фильтр — тут, а не в ChatScreen: панель фильтрует свой список сама,
   // и набор текста не трогает остальной экран.
   const needle = q.trim().toLowerCase();
-  const shownSessions = needle ? sessions.filter((s) => s.name.toLowerCase().includes(needle)) : sessions;
-  const shownCron = needle ? cronSessions.filter((s) => s.name.toLowerCase().includes(needle)) : cronSessions;
+  const shownSessions = needle ? sessions.filter((s) => (s.name ?? "").toLowerCase().includes(needle)) : sessions;
+  const shownCron = needle ? cronSessions.filter((s) => (s.name ?? "").toLowerCase().includes(needle)) : cronSessions;
 
   const panelBody = (
     <>
@@ -447,6 +228,11 @@ export function DrawerLineArt({
                 ))}
               </View>
             ) : null}
+            {listOn && !!needle && !shownSessions.length && !shownCron.length && (
+              <Text style={{ color: theme.mute, fontSize: 13.5, lineHeight: 20, paddingHorizontal: 22, paddingTop: 18 }}>
+                Ничего не нашлось. Поиск идёт по названиям чатов.
+              </Text>
+            )}
             {listOn && [
               { key: "chats", title: "", list: shownSessions },
               { key: "cron", title: "Кроны", list: shownCron },
@@ -564,9 +350,9 @@ export function DrawerLineArt({
           {/* Поиск живёт в собственном футере: раньше кружок лежал поверх
               списка, и тап по нему попадал в сессию под ним. */}
           <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: 4 }}>
-            <SearchFab key={visible ? "open" : "closed"} inline boxW={W - 12} value={q} onChange={setQ} />
+            <SearchFab key={`s${searchSeq}`} inline boxW={W - 12} value={q} onChange={setQ} />
           </View>
         </Reanimated.View>
     </View>
   );
-}
+});

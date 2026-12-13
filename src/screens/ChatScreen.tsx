@@ -277,6 +277,10 @@ const cornerStyle = useAnimatedStyle(() => ({
   // дуга непрозрачна на любом промежуточном прогрессе: полупрозрачный клин
   // во время свайпа читался как серый треугольник на углу
   opacity: tablet || drawerProg.value <= 0.001 ? 0 : 1,
+  // окно при открытии укорачивается на 8 px сверху и снизу — дуги едут с ним,
+  // иначе на шве появлялся зазор между углом окна и дугой
+  marginTop: tablet ? 0 : 8 * drawerProg.value,
+  marginBottom: tablet ? 0 : 8 * drawerProg.value,
   transform: [{ translateX: (drawerW || 0) * drawerProg.value }],
 }));
   // Панель открывается и закрывается свайпом влево-вправо по экрану:
@@ -492,16 +496,23 @@ const cornerStyle = useAnimatedStyle(() => ({
   // Ширина телефонной панели. Не впритык к экрану: справа остаётся полоса
   // чата, на которой и читается скруглённый угол окна.
 
-  // Системная «назад» при открытой панели закрывает её, а не приложение:
-  // раньше единственным способом были свайп и тап по полоске.
+  // Системная «назад» при открытой панели закрывает её, а не приложение.
+  // Слушатель висит всегда: раньше он снимался вместе с drawerOpen в НАЧАЛЕ
+  // 280 мс выезда, и второе нажатие «назад» уже выходило из приложения.
   useEffect(() => {
-    if (tablet || !drawerOpen) return;
+    if (tablet) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      setDrawerOpen(false);
-      return true;
+      if (drawerOpenRef.current) {
+        Keyboard.dismiss();
+        setDrawerOpen(false);
+        return true;
+      }
+      // Панель ещё едет (или закрывается) — не выходим из приложения.
+      if (drawerProg.value > 0.001) return true;
+      return false;
     });
     return () => sub.remove();
-  }, [drawerOpen, tablet]);
+  }, [tablet]);
 
   useEffect(() => {
     drawerOpenRef.current = drawerOpen;
@@ -517,7 +528,13 @@ const cornerStyle = useAnimatedStyle(() => ({
     }
     const dest = drawerOpen && !tablet ? 1 : 0;
     openS.value = dest;
-    if (drawerOpen) setKbH(0);
+    if (drawerOpen) {
+      // Клавиатура принадлежала композеру: без dismiss она остаётся висеть
+      // поверх панели, а ChatScreen перестаёт считать её высоту (kbH = 0) —
+      // капсула оказывалась под IME.
+      Keyboard.dismiss();
+      setKbH(0);
+    }
     // Жест и бургер сами запускают анимацию и выставляют targetS.
     // Раньше эффект тут же перебивал её своим withTiming 300 мс —
     // одна анимация обрывала другую на середине, отсюда рывок.
@@ -2418,6 +2435,18 @@ const cornerStyle = useAnimatedStyle(() => ({
     return groups;
   }, [active?.messages]);
   // что показать «работает» в шторке: реестр стримов + флаг у последнего сообщения
+  // Идентичность карты меняется только когда реально меняется набор «работает»:
+  // state.sessions новый на каждый токен, и наивный useMemo пересобирал панель
+  // тридцать раз в секунду вместе со стримом.
+  const liveKey = useMemo(
+    () =>
+      Object.keys(streamingSessions).sort().join(",") +
+      "#" +
+      state.sessions
+        .map((s) => ((s.messages[s.messages.length - 1] as any)?.streaming ? 1 : 0))
+        .join(""),
+    [state.sessions, streamingSessions],
+  );
   const liveSessions = useMemo(() => {
     const o: Record<string, boolean> = { ...streamingSessions };
     for (const x of state.sessions) {
@@ -2425,20 +2454,52 @@ const cornerStyle = useAnimatedStyle(() => ({
       if (last?.streaming) o[x.id] = true;
     }
     return o;
-  }, [state.sessions, streamingSessions]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveKey]);
 
-  // Фильтр и сортировка — только при смене сессий или запроса: раньше массив
-  // пересобирался на каждый рендер, в том числе на каждый токен стрима.
+  // Фильтр и сортировка — только когда меняется видимое содержимое строк.
+  // Ключ намеренно без миллисекунд updatedAt: во время стрима он дёргается на
+  // каждый токен, а строка в панели показывает минуты.
+  const sessionsKey = useMemo(
+    () =>
+      state.sessions
+        .map(
+          (s) =>
+            `${s.id}|${s.name}|${s.pinned ? 1 : 0}|${s.cron ? 1 : 0}|${s.messages.length}|${Math.floor(s.updatedAt / 60000)}`,
+        )
+        .join("\n"),
+    [state.sessions],
+  );
   const sessionList = useMemo(
     () =>
-      [...state.sessions].sort((a, b) => {
+      [...sessionsRef.current].sort((a, b) => {
         if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
         return b.updatedAt - a.updatedAt;
       }),
-    [state.sessions],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sessionsKey],
   );
   const chatSessions = useMemo(() => sessionList.filter((x) => !x.cron), [sessionList]);
   const cronSessions = useMemo(() => sessionList.filter((x) => !!x.cron), [sessionList]);
+
+  // Пропсы панели должны быть стабильными: она в React.memo, и любая новая
+  // стрелка в JSX обнуляла мемоизацию на каждом токене стрима.
+  const drawerSelectModel = useCallback(
+    (m: ModelInfo) => {
+      switchModel(m);
+      setDrawerOpen(false);
+    },
+    [switchModel],
+  );
+  const drawerNewChat = useCallback(() => {
+    const id = newSession();
+    setActive(id);
+    setDrawerOpen(false);
+  }, [newSession, setActive]);
+  const drawerSessionMenu = useCallback((ss: Session, pt?: { x: number; y: number }) => {
+    setSessionMenuPoint(pt ?? null);
+    setSessionMenuTarget(ss);
+  }, []);
 
   return (
     <Reanimated.View style={[{ flex: 1 }, rootStyle]}>
@@ -2484,7 +2545,9 @@ const cornerStyle = useAnimatedStyle(() => ({
         >
           {tablet ? null : (
             <Pressable
-              onPressIn={() => {
+              // onPress, не onPressIn: при прокрутке списка с шапки панель
+              // открывалась от случайного касания
+              onPress={() => {
                 setDrawerOpen(true);
                 targetS.value = 1;
                 drawerProg.value = withTiming(1, {
@@ -3431,29 +3494,21 @@ const cornerStyle = useAnimatedStyle(() => ({
       {tablet ? null : (
         <DrawerLineArt
           width={drawerW}
-          prog={drawerProg}
           visible={drawerOpen}
-          onClose={() => { console.log("[drawer] закрыт свайпом"); setDrawerOpen(false); }}
           theme={theme}
           t={t}
           models={allModels}
           currentModelName={model?.modelName}
           modelName={modelName}
-          onSelectModel={(m) => { switchModel(m); setDrawerOpen(false); }}
-          onNewChat={() => { const id = newSession(); setActive(id); setDrawerOpen(false); }}
+          onSelectModel={drawerSelectModel}
+          onNewChat={drawerNewChat}
           onNavigate={openDrawerRoute}
           sessions={chatSessions}
           streaming={liveSessions}
           cronSessions={cronSessions}
-          onSessionMenu={(ss: Session, pt?: { x: number; y: number }) => { setSessionMenuPoint(pt ?? null); setSessionMenuTarget(ss); }}
-          onPin={(ss) => {
-            dispatch({ type: "UPDATE_SESSION", sessionId: ss.id, patch: { pinned: !ss.pinned } });
-            showToast("ok", ss.pinned ? "Откреплено" : "Закреплено");
-          }}
+          onSessionMenu={drawerSessionMenu}
           activeId={active?.id ?? null}
           onSelectSession={openDrawerSession}
-          onRename={renameSessionById}
-          onDelete={deleteSessionById}
         />
       )}
     </Reanimated.View>
