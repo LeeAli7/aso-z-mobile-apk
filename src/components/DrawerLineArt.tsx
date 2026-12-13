@@ -15,6 +15,7 @@ import {
   ScrollView,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
@@ -122,6 +123,9 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
   onSessionMenu?: (s: Session, point?: { x: number; y: number }) => void;
 }) {
   const insets = useSafeAreaInsets();
+  // Высота нужна, чтобы клавиатура не вытолкнула весь список: в сплит-экране
+  // или в ландшафте kb+8 может оказаться больше самой панели.
+  const { height: screenH } = useWindowDimensions();
   const W = width;
   // Панель НЕ едет: она всегда стоит на своём месте под окном чата, и её
   // открывает не она сама, а уехавшее окно. Раньше панель выезжала слева —
@@ -133,6 +137,9 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
   // Клавиатура: edge-to-edge Android не сжимает окно, поэтому поиск в футере
   // уезжал под IME. Поднимаем низ панели сами — на высоту клавиатуры.
   const [kb, setKb] = useState(0);
+  // в сплит-экране и ландшафте kb+8 может оказаться больше самой панели —
+  // ограничиваем, иначе список схлопнется в ноль и элементы наедут друг на друга
+  const kbLift = Math.min(kb, Math.max(0, screenH - (insets.top + 18) - 160));
   useEffect(() => {
     const a = Keyboard.addListener("keyboardDidShow", (e) => setKb(e.endCoordinates.height));
     const b = Keyboard.addListener("keyboardDidHide", () => setKb(0));
@@ -142,7 +149,7 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
   const row = (icon: AppIconName, title: string, onPress: () => void, active?: boolean, sub?: string) => (
     <Pressable
       key={title}
-      onPress={onPress}
+      onPress={() => { Keyboard.dismiss(); onPress(); }}
       style={({ pressed }) => ({
         flexDirection: "row",
         alignItems: "center",
@@ -176,12 +183,17 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
     if (visible) {
       setSearchSeq((n) => n + 1);
       setQ("");
+      // если панель открыли при живой клавиатуре композера — она уже гаснет,
+      // иначе пилюля стартует на высоте IME и прыгает вниз
+      setKb(0);
       // 290 мс: окно уже на месте, строки появляются без «прыжка» из пустоты.
       const t = setTimeout(() => setListOn(true), 290);
       return () => clearTimeout(t);
     }
     // На закрытии снимаем список только ПОСЛЕ выезда окна: иначе вместо
-    // сессий на глазах появлялись полоски-скелетона.
+    // сессий на глазах появлялись полоски-скелетона. Клавиатуру гасим сразу:
+    // иначе фокус остаётся в невидимом поле поиска и перехватывает ввод.
+    Keyboard.dismiss();
     const t = setTimeout(() => {
       setListOn(false);
       setModelsExpanded(false);
@@ -270,7 +282,7 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
                   return (
                     <RowIn key={s.id} index={si}>
                     <Pressable
-                      onPress={() => onSelectSession(s.id)}
+                      onPress={() => { Keyboard.dismiss(); onSelectSession(s.id); }}
                       // действия (переименовать / прикрепить / удалить) живут в
                       // мини-окне: держим строку — и открывается окно
                       onLongPress={(e: any) => {
@@ -325,7 +337,7 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
             overflow: "hidden",
             paddingTop: insets.top + 18,
             // при поднятой клавиатуре низ панели уходит вверх вместе с ней
-            paddingBottom: kb > 0 ? kb + 8 : insets.bottom + 12,
+            paddingBottom: kbLift > 0 ? kbLift + 8 : insets.bottom + 12,
           }]}
         >
           {/* Как в чате: капсула и поиск лежат поверх списка БЕЗ подложки,
@@ -335,7 +347,7 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
             <ScrollView
               style={{ flex: 1 }}
               bounces={false}
-              keyboardShouldPersistTaps="never"
+              keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingTop: 64, paddingBottom: 62 }}
             >
@@ -347,19 +359,19 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
             <LinearGradient
               pointerEvents="none"
               colors={fadeStops(theme.surface)}
-              style={{ position: "absolute", top: 0, left: 0, right: 0, height: 36 }}
+              style={{ position: "absolute", top: 0, left: 0, right: 0, height: 50 }}
             />
             <LinearGradient
               pointerEvents="none"
               colors={fadeStopsDown(theme.surface)}
-              style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 36 }}
+              style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 44 }}
             />
 
             {/* Главное действие — белая капсула: стоит на месте, список уходит
                 под неё, как переписка под капсулой ввода в чате. */}
             <View pointerEvents="box-none" style={{ position: "absolute", top: 0, left: 22, right: 22 }}>
               <Pressable
-                onPress={onNewChat}
+                onPress={() => { Keyboard.dismiss(); onNewChat(); }}
                 style={({ pressed }) => ({
                   height: 50,
                   borderRadius: 25,
