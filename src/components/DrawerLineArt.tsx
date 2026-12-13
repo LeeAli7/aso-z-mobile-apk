@@ -288,7 +288,9 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
       style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 4 }}
     >
         <Reanimated.View
-          pointerEvents="auto"
+          // Закрытая (и закрывающаяся) панель тапов не ловит: пока окно ещё
+          // едет влево, полоса панели уже оголена — тап по ней переключал чат.
+          pointerEvents={visible ? "auto" : "none"}
           style={[{
             position: "absolute",
             top: 0,

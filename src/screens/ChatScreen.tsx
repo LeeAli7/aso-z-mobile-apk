@@ -256,18 +256,16 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // окна, на которой читается скруглённый угол.
   const drawerW = L.tablet ? 320 : Math.min(320, Math.round(screenW - 64));
   const drawerProg = useSharedValue(0);
-  const drawerStyle = useAnimatedStyle(() => ({
-  transform: [{ translateX: (drawerW || 0) * drawerProg.value }],
-}));
-// При открытой панели окно чата чуть укорачивается по высоте и превращается
+  // При открытой панели окно чата чуть укорачивается по высоте и превращается
 // в карточку: сверху и снизу остаётся полоска панели.
 const winBoxStyle = useAnimatedStyle(() => ({
   marginTop: tablet ? 0 : 8 * drawerProg.value,
   marginBottom: tablet ? 0 : 8 * drawerProg.value,
 }));
-// под окном — поверхность панели: сквозь скруглённые углы видно серый, а не чёрный
+// под окном — поверхность панели: сквозь скруглённые углы и в полосках
+// сверху/снизу видно серый, а не чёрный (иначе на шве была ступенька цвета)
 const rootStyle = useAnimatedStyle(() => ({
-  backgroundColor: tablet ? "transparent" : theme.bg,
+  backgroundColor: tablet ? "transparent" : theme.surface,
 }));
 // Скругление окна чата рисуем дугой поверх: вид со сдвигом Android
 // обрезает по несдвинутой рамке, поэтому borderRadius на самом окне
@@ -317,15 +315,23 @@ const cornerStyle = useAnimatedStyle(() => ({
         })
         .onTouchesMove((e, m) => {
           const t = e.allTouches[0];
-          if (!t) return;
+          // второй палец (пинч картинки, зум) — не наш жест
+          if (!t || e.allTouches.length > 1) return m.fail();
           const dx = t.x - touchX.value;
           const dy = t.y - touchY.value;
-          if (Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.6) m.activate();
+          // Закрытая панель открывается только вправо: иначе левый свайп в
+          // таблице/коде гасил их прокрутку, ничего не открывая.
+          const closed = drawerProg.value < 0.02;
+          const open = drawerProg.value > 0.98;
+          const dirOk = closed ? dx > 0 : open ? dx < 0 : true;
+          if (Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.6 && dirOk) m.activate();
           // вертикаль отдаём списку: наш жест просто остаётся в ожидании
           else if (Math.abs(dy) > 40) m.fail();
         })
-        .onStart(() => {
-          drawerStart.value = drawerProg.value;
+        .onStart((e) => {
+          // translationX считается от точки касания, а жест включается на 26 px
+          // позже: компенсируем, иначе окно прыгало на эти 26 px в первом кадре
+          drawerStart.value = drawerProg.value - e.translationX / (drawerW || 1);
         })
         .onUpdate((e) => {
           const v = drawerStart.value + e.translationX / (drawerW || 1);
@@ -354,21 +360,62 @@ const cornerStyle = useAnimatedStyle(() => ({
   );
   const drawerPan = useMemo(() => buildDrawerPan(), [buildDrawerPan]);
   // Полоска открытого окна — это ручка панели, а не чат: иначе тап по ней
-  // попадал в кнопку «прикрепить» уехавшего окна. Свой жест: тап закрывает,
-  // свайп тянет панель.
-  const stripPan = useMemo(() => buildDrawerPan(), [buildDrawerPan]);
-  const stripTap = useMemo(
+  // попадал в кнопку «прикрепить» уехавшего окна. Свой жест с низким порогом:
+  // у полоски нечего скроллить, а Race с тапом оставлял мёртвую зону 8–26 px —
+  // tap по ручке просто не срабатывал.
+  const buildStripPan = useCallback(
     () =>
-      Gesture.Tap()
-        .maxDistance(8)
-        .onEnd((_e, ok) => {
-          if (ok) runOnJS(settleDrawer)(false);
+      Gesture.Pan()
+        .enabled(!tablet)
+        .manualActivation(true)
+        .onTouchesDown((e) => {
+          const t = e.allTouches[0];
+          if (!t) return;
+          touchX.value = t.x;
+          touchY.value = t.y;
+        })
+        .onTouchesMove((e, m) => {
+          const t = e.allTouches[0];
+          if (!t) return m.fail();
+          const dx = t.x - touchX.value;
+          const dy = t.y - touchY.value;
+          if (Math.abs(dx) > 10 && Math.abs(dx) >= Math.abs(dy)) m.activate();
+          else if (Math.abs(dy) > 24) m.fail();
+        })
+        .onStart((e) => {
+          drawerStart.value = drawerProg.value - e.translationX / (drawerW || 1);
+        })
+        .onUpdate((e) => {
+          const v = drawerStart.value + e.translationX / (drawerW || 1);
+          drawerProg.value = Math.min(1, Math.max(0, v));
+        })
+        .onEnd((e, success) => {
+          if (!success) {
+            drawerProg.value = withTiming(openS.value, {
+              duration: 220,
+              easing: REasing.out(REasing.cubic),
+            });
+            return;
+          }
+          // почти не двинули — это тап по ручке, закрываем
+          const tap = Math.abs(e.translationX) < 12 && Math.abs(e.velocityX) < 300;
+          const want = tap ? false : e.velocityX > 420 ? true : e.velocityX < -420 ? false : drawerProg.value > 0.45;
+          targetS.value = want ? 1 : 0;
+          openS.value = targetS.value;
+          drawerProg.value = withTiming(targetS.value, {
+            duration: 280,
+            easing: REasing.bezier(0.22, 0.68, 0.2, 1),
+          });
+          runOnJS(settleDrawer)(want);
         }),
-    [settleDrawer],
+    [tablet, drawerW, settleDrawer],
   );
-  const stripGesture = useMemo(() => Gesture.Race(stripTap, stripPan), [stripTap, stripPan]);
+  const stripGesture = useMemo(() => buildStripPan(), [buildStripPan]);
   const drawerStripStyle = useAnimatedStyle(() => ({
     left: (drawerW || 0) * drawerProg.value,
+    // ручка ровно по карточке: полосы от укорочения окна не должны ловить тапы
+    top: 8 * drawerProg.value,
+    bottom: 8 * drawerProg.value,
     opacity: drawerProg.value > 0.001 ? 1 : 0,
   }));
 
@@ -549,8 +596,13 @@ const cornerStyle = useAnimatedStyle(() => ({
   // Колонка текста едет вместе с открытием сессий, но ширина её постоянна —
   // поэтому сообщения и кнопка модели не пересобираются, а просто сдвигаются.
   const winP = useWinProgress();
+  // Одна transform на окно: сдвиг колонки (планшет) и выезд панели вместе.
+  // Две отдельные useAnimatedStyle затирали друг друга — transform не массив,
+  // побеждал последний, и сдвиг колонки молча пропадал.
   const colStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: (winP ? winP.value : 0) * L.colShift }],
+    transform: [
+      { translateX: ((winP ? winP.value : 0) * L.colShift) + (drawerW || 0) * drawerProg.value },
+    ],
   }));
 
   // Кэш габаритов кнопки: measureInWindow — это round-trip в нативный слой,
@@ -2514,7 +2566,6 @@ const cornerStyle = useAnimatedStyle(() => ({
             backgroundColor: tablet ? "transparent" : theme.bg,
           },
           colStyle,
-          drawerStyle,
           winBoxStyle,
         ]}
       >
