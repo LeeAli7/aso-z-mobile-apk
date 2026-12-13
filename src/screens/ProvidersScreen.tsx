@@ -11,6 +11,7 @@ import { Alert, FlatList, Pressable, ScrollView, Text, View } from "react-native
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon } from "../design-system/components/AppIcon";
 import { useApp } from "../store/AppStore";
+import { useIsTablet } from "../layout/useIsTablet";
 import { fonts } from "../theme/tokens";
 import { IconButton } from "../design-system/components/IconButton";
 import { Button } from "../design-system/components/Button";
@@ -36,6 +37,7 @@ import {
 export function ProvidersScreen({ navigation }: { navigation: any }) {
   const { state, theme, dispatch, t } = useApp();
   const insets = useSafeAreaInsets();
+  const isTablet = useIsTablet();
 
   type DeptKey = "sysmodels" | "myproviders" | "mymodels";
   const [dept, setDept] = useState<DeptKey | null>(null);
@@ -105,7 +107,9 @@ export function ProvidersScreen({ navigation }: { navigation: any }) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingBottom: 8, paddingTop: insets.top + 4 }}>
-        <IconButton name="arrow-left" onPress={() => (dept ? setDept(null) : navigation.goBack())} accessibilityLabel="Назад" />
+        {(!isTablet || !!dept) && (
+          <IconButton name="arrow-left" onPress={() => (dept ? setDept(null) : navigation.goBack())} accessibilityLabel="Назад" />
+        )}
         <Text style={{ color: theme.text, fontSize: 16, fontWeight: "700" }}>Провайдеры и модели</Text>
       </View>
 

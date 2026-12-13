@@ -12,6 +12,7 @@ import { Alert, Pressable, ScrollView, Text, TextInput, View } from "react-nativ
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon, AppIconName, materialToApp } from "../design-system/components/AppIcon";
 import { useApp } from "../store/AppStore";
+import { useIsTablet } from "../layout/useIsTablet";
 import { fonts } from "../theme/tokens";
 import { globalStore } from "../store/globalStore";
 import { showToast } from "../design-system/components/Toast";
@@ -28,6 +29,7 @@ import { confirmDangerous } from "../core/confirm";
 export function AgentSettingsScreen({ navigation }: { navigation: any }) {
   const { theme } = useApp();
   const insets = useSafeAreaInsets();
+  const isTablet = useIsTablet();
 
   const [memoryText, setMemoryText] = useState("");
   const [skills, setSkills] = useState<{ name: string; description: string }[]>([]);
@@ -176,9 +178,11 @@ export function AgentSettingsScreen({ navigation }: { navigation: any }) {
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 16, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: c.border, flexDirection: "row", alignItems: "center" }}>
-        <Pressable onPress={() => navigation.goBack()} hitSlop={10} style={{ marginRight: 10 }}>
-          <AppIcon name="arrow-left" size={22} color={c.text} />
-        </Pressable>
+        {!isTablet && (
+          <Pressable onPress={() => navigation.goBack()} hitSlop={10} style={{ marginRight: 10 }}>
+            <AppIcon name="arrow-left" size={22} color={c.text} />
+          </Pressable>
+        )}
         <View>
           <Text style={{ color: c.dim, fontSize: 11 }}>AGENT</Text>
           <Text style={{ color: c.text, fontSize: 22, fontWeight: "700", letterSpacing: -0.3 }}>Агент</Text>

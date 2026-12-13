@@ -7,6 +7,7 @@ import { AppIcon } from "../design-system/components/AppIcon";
 import { getUsageSummary, clearUsage, ModelUsage, ProviderUsage } from "../core/usage";
 import { costOf, money } from "../core/pricing";
 import { useApp } from "../store/AppStore";
+import { useIsTablet } from "../layout/useIsTablet";
 import { fonts } from "../theme/tokens";
 import { confirmDangerous } from "../core/confirm";
 
@@ -15,6 +16,7 @@ const fmt = (n: number) => n.toLocaleString("ru-RU");
 export function UsageScreen({ navigation }: { navigation: any }) {
   const { theme } = useApp();
   const insets = useSafeAreaInsets();
+  const isTablet = useIsTablet();
   const [models, setModels] = useState<ModelUsage[]>([]);
   const [providers, setProviders] = useState<ProviderUsage[]>([]);
   const [total, setTotal] = useState({ promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, calls: 0, cost: 0 });
@@ -30,9 +32,11 @@ export function UsageScreen({ navigation }: { navigation: any }) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ paddingTop: insets.top + 10, paddingHorizontal: 20, flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-          <AppIcon name="arrow-left" size={22} color={theme.text} />
-        </Pressable>
+        {!isTablet && (
+          <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
+            <AppIcon name="arrow-left" size={22} color={theme.text} />
+          </Pressable>
+        )}
         <Text style={{ color: theme.text, fontSize: 17, fontWeight: "600" }}>Использование</Text>
       </View>
 

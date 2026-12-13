@@ -18,6 +18,7 @@ import { fonts } from "../theme/tokens";
 import { confirmDangerous } from "../core/confirm";
 import { Button } from "../design-system/components/Button";
 import { DeptRow, DeptDivider, DeptBack, DeptDef } from "../components/Dept";
+import { useIsTablet } from "../layout/useIsTablet";
 
 interface Mcp { id: string; name: string; target: string }
 interface Wh { id: string; name: string; events: string }
@@ -27,6 +28,7 @@ type DeptKey = "messengers" | "mcp" | "webhooks";
 export function ConnectorsScreen({ navigation }: { navigation: any }) {
   const { state, theme, t } = useApp();
   const insets = useSafeAreaInsets();
+  const isTablet = useIsTablet();
   const [dept, setDept] = useState<DeptKey | null>(null);
   const [mcp, setMcp] = useState<Mcp[]>([]);
   const [wh, setWh] = useState<Wh[]>([]);
@@ -96,14 +98,16 @@ export function ConnectorsScreen({ navigation }: { navigation: any }) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 16, paddingBottom: 10, flexDirection: "row", alignItems: "center" }}>
-        <Pressable
-          onPress={() => (dept === null ? navigation.goBack() : setDept(null))}
-          hitSlop={10}
-          style={{ marginRight: 10 }}
-          accessibilityLabel={dept === null ? t("back") : "К отделам"}
-        >
-          <AppIcon name="arrow-left" size={22} color={theme.text} />
-        </Pressable>
+        {(!isTablet || dept !== null) && (
+          <Pressable
+            onPress={() => (dept === null ? navigation.goBack() : setDept(null))}
+            hitSlop={10}
+            style={{ marginRight: 10 }}
+            accessibilityLabel={dept === null ? t("back") : "К отделам"}
+          >
+            <AppIcon name="arrow-left" size={22} color={theme.text} />
+          </Pressable>
+        )}
         <View>
           <Text numberOfLines={1} style={{ color: theme.text, fontSize: 22, fontWeight: "700", letterSpacing: -0.3 }}>
             {dept ? depts.find((d) => d.key === dept)?.title ?? t("connectors_title") : t("connectors_title")}

@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon } from "../design-system/components/AppIcon";
 import * as Clipboard from "expo-clipboard";
 import { useApp, genId } from "../store/AppStore";
+import { useIsTablet } from "../layout/useIsTablet";
 import { fonts } from "../theme/tokens";
 import { renderMarkdown } from "../components/Markdown";
 import { ThinkingBlock } from "../components/kimi/ThinkingBlock";
@@ -55,6 +56,7 @@ import { openInTermux, openFolderInFileManager } from "../core/termux";
 export function VibeProjectScreen({ route, navigation }: { route: any; navigation: any }) {
   const { state, theme, t } = useApp();
   const insets = useSafeAreaInsets();
+  const isTablet = useIsTablet();
   const { id: projectId, name: projectName } = route.params;
 
   const [messages, setMessages] = useState<VibeMsg[]>([]);
@@ -312,7 +314,7 @@ export function VibeProjectScreen({ route, navigation }: { route: any; navigatio
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       {/* header */}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingBottom: 8, paddingTop: insets.top + 4 }}>
-        <IconButton name="arrow-left" onPress={() => navigation.goBack()} accessibilityLabel={t("back")} />
+        {!isTablet && <IconButton name="arrow-left" onPress={() => navigation.goBack()} accessibilityLabel={t("back")} />}
         <View style={{ flex: 1 }}>
           <Text style={{ color: theme.text, fontSize: 14, fontWeight: "600" }}>{projectName}</Text>
           <Text numberOfLines={1} style={{ color: theme.mute, fontSize: 9.5, fontFamily: fonts.mono }}>

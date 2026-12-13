@@ -13,6 +13,7 @@ import { Alert, FlatList, Pressable, Share, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon } from "../design-system/components/AppIcon";
 import { useApp } from "../store/AppStore";
+import { useIsTablet } from "../layout/useIsTablet";
 import { TextField } from "../components/ui";
 import { IconButton } from "../design-system/components/IconButton";
 import { EmptyState } from "../design-system/components/EmptyState";
@@ -39,6 +40,7 @@ type DeptKey = "projects" | "files" | "memory" | "todos" | "cron" | "skills";
 export function VibeScreen({ navigation }: { navigation: any }) {
   const { theme, t } = useApp();
   const insets = useSafeAreaInsets();
+  const isTablet = useIsTablet();
   const [dept, setDept] = useState<DeptKey | null>(null);
 
   // ── проекты ──
@@ -171,7 +173,9 @@ export function VibeScreen({ navigation }: { navigation: any }) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ flexDirection: "row", alignItems: "center", paddingTop: insets.top + 6, paddingHorizontal: 16, paddingBottom: 10 }}>
-        <IconButton name="arrow-left" size={20} onPress={() => (dept ? setDept(null) : navigation.goBack())} accessibilityLabel={t("back")} />
+        {(!isTablet || !!dept) && (
+          <IconButton name="arrow-left" size={20} onPress={() => (dept ? setDept(null) : navigation.goBack())} accessibilityLabel={t("back")} />
+        )}
         <View style={{ flex: 1, marginLeft: 6 }}>
           <Text numberOfLines={1} style={{ color: theme.text, fontSize: 22, fontWeight: "700", letterSpacing: -0.3 }}>
             {dept

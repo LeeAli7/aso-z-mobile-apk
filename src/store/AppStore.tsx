@@ -267,6 +267,12 @@ interface Store {
     params?: Record<string, string | number>,
   ) => string;
   newSession: () => string;
+  /**
+   * «Новый чат» с защитой от пустых: если активная сессия ещё пустая,
+   * возвращается она же, иначе создаётся новая. Иначе каждое нажатие
+   * плодило новую пустую сессию.
+   */
+  newChatIfIdle: () => string;
   setActive: (id: string) => void;
   deleteSession: (id: string) => void;
   setDefaultModel: (modelId: string | null) => void;
@@ -459,6 +465,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return s.id;
   }, [saveState]);
 
+  // Повторное «Новый чат» при уже открытом пустом чате не создаёт ещё один:
+  // возвращаем текущую. Пустой = нет ни одного сообщения (кроме системных)
+  // и пользователь не переименовывал её вручную.
+  const newChatIfIdle = useCallback((): string => {
+    const st = stateRef.current;
+    const cur = st.sessions.find((x) => x.id === st.activeSessionId);
+    if (cur && !cur.cron && !cur.titleEdited && cur.messages.length === 0) {
+      return cur.id;
+    }
+    return newSession();
+  }, [newSession]);
+
   const setDefaultModel = useCallback(
     (modelId: string | null) => dispatch({ type: "SET_DEFAULT_MODEL", modelId }),
     [],
@@ -476,6 +494,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     dispatch,
     t,
     newSession,
+    newChatIfIdle,
     setActive,
     deleteSession,
     setDefaultModel,

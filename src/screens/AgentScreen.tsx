@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon, materialToApp } from "../design-system/components/AppIcon";
 import { useApp } from "../store/AppStore";
 import { DeptRow, DeptDivider, DeptBack, DeptDef } from "../components/Dept";
+import { useIsTablet } from "../layout/useIsTablet";
 
 const AGENTS: { icon: string; name: string; desc: string; tag: string | null; route: string }[] = [
   { icon: "groups", name: "Субагенты", desc: "Параллельные задачи: лимит и настройка", tag: "Настройка", route: "AgentSettings" },
@@ -24,6 +25,7 @@ type DeptKey = "subagents" | "kanban" | "usage";
 export function AgentScreen({ navigation }: { navigation: any }) {
   const { theme, t } = useApp();
   const insets = useSafeAreaInsets();
+  const isTablet = useIsTablet();
   const [dept, setDept] = useState<DeptKey | null>(null);
 
   const depts: (DeptDef & { key: DeptKey })[] = [
@@ -35,9 +37,16 @@ export function AgentScreen({ navigation }: { navigation: any }) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 16, paddingBottom: 10, flexDirection: "row", alignItems: "center" }}>
-        <Pressable onPress={() => navigation.goBack()} hitSlop={10} style={{ marginRight: 10 }} accessibilityLabel={t("back")}>
-          <AppIcon name="arrow-left" size={22} color={theme.text} />
-        </Pressable>
+        {(!isTablet || dept !== null) && (
+          <Pressable
+            onPress={() => (isTablet ? setDept(null) : navigation.goBack())}
+            hitSlop={10}
+            style={{ marginRight: 10 }}
+            accessibilityLabel={t("back")}
+          >
+            <AppIcon name="arrow-left" size={22} color={theme.text} />
+          </Pressable>
+        )}
         <View>
           <Text numberOfLines={1} style={{ color: theme.text, fontSize: 22, fontWeight: "700", letterSpacing: -0.3 }}>
             {dept ? depts.find((d) => d.key === dept)?.title ?? "Агенты" : "Агенты"}

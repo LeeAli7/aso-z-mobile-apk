@@ -161,7 +161,7 @@ const RETRY_REASON = {
 } as const;
 
 export function ChatScreen({ navigation }: { navigation: any }) {
-  const { state, theme, dispatch, t, newSession, setActive, deleteSession, setDefaultModel } = useApp();
+  const { state, theme, dispatch, t, newSession, newChatIfIdle, setActive, deleteSession, setDefaultModel } = useApp();
   const insets = useSafeAreaInsets();
 
   const [text, setText] = useState("");
@@ -2262,10 +2262,10 @@ const cornerStyle = useAnimatedStyle(() => ({
   );
 
   const handleNewSession = useCallback(() => {
-    const id = newSession();
+    const id = newChatIfIdle();
     setActive(id);
     setText("");
-  }, [newSession, setActive]);
+  }, [newChatIfIdle, setActive]);
 
   const openDrawerSession = useCallback((sid: string) => {
     console.log("[drawer] выбрана сессия", sid);
@@ -2567,10 +2567,10 @@ const cornerStyle = useAnimatedStyle(() => ({
     [switchModel],
   );
   const drawerNewChat = useCallback(() => {
-    const id = newSession();
+    const id = newChatIfIdle();
     setActive(id);
     setDrawerOpen(false);
-  }, [newSession, setActive]);
+  }, [newChatIfIdle, setActive]);
   const drawerSessionMenu = useCallback((ss: Session, pt?: { x: number; y: number }) => {
     setSessionMenuPoint(pt ?? null);
     setSessionMenuTarget(ss);

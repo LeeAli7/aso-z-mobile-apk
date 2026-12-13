@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { listTasks, createTask, assignTask, setTaskStatus, completeTask, deleteTask } from "../core/kanban";
 import { AppIcon } from "../design-system/components/AppIcon";
 import { useApp } from "../store/AppStore";
+import { useIsTablet } from "../layout/useIsTablet";
 import { Button } from "../design-system/components/Button";
 import { confirmDangerous } from "../core/confirm";
 
@@ -39,6 +40,7 @@ async function readKb(): Promise<Kb[]> {
 export function KanbanScreen({ navigation }: { navigation: any }) {
   const { theme, t } = useApp();
   const insets = useSafeAreaInsets();
+  const isTablet = useIsTablet();
   const [tasks, setTasks] = useState<Kb[]>([]);
   const [draft, setDraft] = useState({ title: "", assignee: "" });
 
@@ -82,9 +84,11 @@ export function KanbanScreen({ navigation }: { navigation: any }) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 16, paddingBottom: 10, flexDirection: "row", alignItems: "center" }}>
-        <Pressable onPress={() => navigation.goBack()} hitSlop={10} style={{ marginRight: 10 }} accessibilityLabel={t("back")}>
-          <AppIcon name="arrow-left" size={22} color={theme.text} />
-        </Pressable>
+        {!isTablet && (
+          <Pressable onPress={() => navigation.goBack()} hitSlop={10} style={{ marginRight: 10 }} accessibilityLabel={t("back")}>
+            <AppIcon name="arrow-left" size={22} color={theme.text} />
+          </Pressable>
+        )}
         <View>
           <Text style={{ color: theme.text, fontSize: 22, fontWeight: "700", letterSpacing: -0.3 }}>{t("kanban_title")}</Text>
         </View>

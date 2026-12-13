@@ -95,7 +95,7 @@ const navRef = createNavigationContainerRef<any>();
  *  • Живой край — только вертикальная полоска на левой кромке окна чата.
  */
 function RootNav() {
-  const { theme, newSession, setActive } = useApp();
+  const { theme, newChatIfIdle, setActive } = useApp();
   const { width: W } = useWindowDimensions();
   const L = computeWindows(W);
   const shift = L.sessionsW + L.gap;
@@ -192,15 +192,13 @@ function RootNav() {
   const gripStyle = useAnimatedStyle(() => ({
     left: L.baseLeft + (L.sessionsW + L.gap) * p.value - 9,
   }));
-  // Окно чата: левый край едет, ширина меняется сама (left + right).
-  // Содержимое — колонка постоянной ширины, поэтому текст не рефлоуится.
-  const winLeftStyle = useAnimatedStyle(() => ({
-    left: L.baseLeft + (L.sessionsW + L.gap) * p.value,
-  }));
-  // Окно сессий лежит поверх левой части окна чата и выезжает из-за края:
-  // на закрытом состоянии оно за кадром, в открытом — вплотную к рельсе.
+  // Окно сессий стоит на месте: ни левый край, ни ширина не меняются, поэтому
+  // сообщения не пересобираются на каждом кадре (от этого «дёргался» текст).
+  // Окно сессий ложится сверху и схлопывается своим правым краем, а колонка
+  // текста просто уезжает вправо на colShift * p.
   const sessionBoxStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: -(1 - p.value) * (L.sessionsW + L.gap) }],
+    width: L.sessionsW * p.value,
+    opacity: p.value <= 0.001 ? 0 : 1,
   }));
 
   const navTheme = {
@@ -237,7 +235,7 @@ function RootNav() {
   };
 
   const newChat = () => {
-    const id = newSession();
+    const id = newChatIfIdle();
     setActive(id);
     go("Main");
   };
@@ -268,7 +266,24 @@ function RootNav() {
         <Rail width={L.railW} current={route} onNavigate={go} onNewChat={newChat} lifted={open || !chatsRoute} />
 
         {chatsRoute ? (
-          <Animated.View style={[{ position: "absolute", height: 44, zIndex: 50, elevation: 12 }, heroStyle]}>
+          // Статичная поза = поза при закрытом окне сессий только если окно
+          // действительно закрыто. Иначе первый кадр после смены вкладки
+          // рисовался «закрытым» — белый кружок в рельсе мелькал, — и только
+          // следующим кадром кнопка прыгала в шапку окна.
+          <Animated.View
+            style={[
+              {
+                position: "absolute",
+                height: 44,
+                zIndex: 50,
+                elevation: 12,
+                top: prefOpen.current ? heroTopOpen : heroTopClosed,
+                left: prefOpen.current ? heroLeftOpen : heroLeftClosed,
+                width: prefOpen.current ? heroWOpen : 44,
+              },
+              heroStyle,
+            ]}
+          >
             <Pressable
               onPress={newChat}
               accessibilityLabel="Новая сессия"
@@ -284,7 +299,7 @@ function RootNav() {
               })}
             >
               <AppIcon name="plus" color={theme.bg} size={19} strokeWidth={2.2} />
-              <Animated.Text numberOfLines={1} style={[{ color: theme.bg, fontSize: 14.5, fontWeight: "600", overflow: "hidden" }, heroLabelStyle]}>
+              <Animated.Text numberOfLines={1} style={[{ color: theme.bg, fontSize: 14.5, fontWeight: "600", overflow: "hidden", opacity: prefOpen.current ? 1 : 0, width: prefOpen.current ? 104 : 0 }, heroLabelStyle]}>
                 Новая сессия
               </Animated.Text>
             </Pressable>
@@ -302,6 +317,9 @@ function RootNav() {
                 borderRadius: 22,
                 zIndex: 3,
                 elevation: 8,
+                // сужается при закрытии — содержимое фиксированной ширины
+                // обрезается справа, а не сжимается
+                overflow: "hidden",
                 shadowColor: "#000", shadowOpacity: 0.4, shadowRadius: 20,
                 shadowOffset: { width: 6, height: 0 },
               },
@@ -331,6 +349,7 @@ function RootNav() {
                 top: L.pad,
                 bottom: L.pad,
                 right: L.pad,
+                left: L.baseLeft,
                 borderRadius: 22,
                 backgroundColor: theme.bg,
                 borderWidth: 1,
@@ -338,7 +357,6 @@ function RootNav() {
                 overflow: "hidden",
                 zIndex: 2,
               },
-              winLeftStyle,
             ]}
           >
             <WinProvider value={p}>{stack}</WinProvider>

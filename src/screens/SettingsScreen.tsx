@@ -19,6 +19,7 @@ import { DeptRow, DeptDivider, DeptBack, DeptDef } from "../components/Dept";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { useApp } from "../store/AppStore";
+import { useIsTablet } from "../layout/useIsTablet";
 import { fonts } from "../theme/tokens";
 import Toggle from "../design-system/components/Toggle";
 import { Lang } from "../i18n";
@@ -105,6 +106,7 @@ type DeptKey = "account" | "agent" | "appearance" | "voice" | "memory" | "securi
 export function SettingsScreen({ navigation }: { navigation: any }) {
   const { state, theme, dispatch, t } = useApp();
   const insets = useSafeAreaInsets();
+  const isTablet = useIsTablet();
 
   const [dept, setDept] = useState<DeptKey | null>(null);
   // Уведомления о результате работы агента (тумблер в отделе «Агент»).
@@ -323,14 +325,16 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ flexDirection: "row", alignItems: "center", paddingTop: insets.top + 6, paddingHorizontal: 16, paddingBottom: 10 }}>
-        <Pressable
-          onPress={() => (dept ? setDept(null) : navigation.goBack())}
-          hitSlop={8}
-          style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", marginLeft: -10 }}
-          accessibilityLabel={t("back")}
-        >
-          <AppIcon name="arrow-left" size={22} color={theme.text} />
-        </Pressable>
+        {(!isTablet || !!dept) && (
+          <Pressable
+            onPress={() => (dept ? setDept(null) : navigation.goBack())}
+            hitSlop={8}
+            style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", marginLeft: -10 }}
+            accessibilityLabel={t("back")}
+          >
+            <AppIcon name="arrow-left" size={22} color={theme.text} />
+          </Pressable>
+        )}
         <View style={{ flex: 1, marginLeft: 6 }}>
           <Text style={{ color: theme.text, fontSize: 22, fontWeight: "700", letterSpacing: -0.3 }}>
             {dept ? depts.find((d) => d.key === dept)?.title ?? t("settings_title") : t("settings_title")}

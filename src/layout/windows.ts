@@ -47,7 +47,9 @@ export function computeWindows(W: number): WindowsLayout {
       pad,
       baseLeft: pad,
       travel: 0,
-      colShift: 0,
+      // Колонка текста не пересобирается: она едет вправо на половину
+      // освободившейся слева ширины и остаётся по центру ВИДИМОЙ части.
+      colShift: Math.round((sessionsW + gap) / 2),
       columnW: Math.max(360, Math.min(760, openW - 48)),
     };
   }

@@ -13,6 +13,7 @@ import { AppIcon } from "../design-system/components/AppIcon";
 import { fonts } from "../theme/tokens";
 import { useApp } from "../store/AppStore";
 import { runCommandCapture, runtimeAvailable } from "../core/runtime";
+import { useIsTablet } from "../layout/useIsTablet";
 
 type Entry = { name: string; dir: boolean; size: string };
 type Section = { path: string; entries: Entry[]; error?: string };
@@ -43,6 +44,7 @@ const parentOf = (path: string) => {
 export function StorageScreen({ navigation }: { navigation: any }) {
   const { theme } = useApp();
   const insets = useSafeAreaInsets();
+  const isTablet = useIsTablet();
   const [path, setPath] = useState("~");
   const [sections, setSections] = useState<Section[]>([]);
   const [loading, setLoading] = useState(true);
@@ -119,15 +121,17 @@ export function StorageScreen({ navigation }: { navigation: any }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingTop: insets.top + 6, paddingBottom: 6 }}>
-        <Pressable
-          onPress={() => (atRoot ? navigation.goBack() : setPath(parentOf(path)))}
-          hitSlop={8}
-          style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-          accessibilityLabel={atRoot ? "Назад" : "На уровень вверх"}
-        >
-          <AppIcon name="arrow-left" size={22} color={theme.text} />
-        </Pressable>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingLeft: isTablet ? 16 : 8, paddingTop: insets.top + 6, paddingBottom: 6 }}>
+        {(!isTablet || !atRoot) && (
+          <Pressable
+            onPress={() => (atRoot ? navigation.goBack() : setPath(parentOf(path)))}
+            hitSlop={8}
+            style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+            accessibilityLabel={atRoot ? "Назад" : "На уровень вверх"}
+          >
+            <AppIcon name="arrow-left" size={22} color={theme.text} />
+          </Pressable>
+        )}
         <Text numberOfLines={1} style={{ flex: 1, color: theme.text, fontSize: 22, fontWeight: "700" }}>
           Хранилище
         </Text>
