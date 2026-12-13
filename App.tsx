@@ -245,7 +245,9 @@ function RootNav() {
       ref={navRef}
       onStateChange={() => setRoute(navRef.getCurrentRoute()?.name ?? "Main")}
     >
-      <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.bg }}>
+      {/* Задник планшета — серая поверхность, как под окном чата на телефоне:
+          окна-карточки читаются на ней, а не сливаются с чёрным фоном. */}
+      <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.surface }}>
         <Rail width={L.railW} current={route} onNavigate={go} onNewChat={newChat} lifted={open || !chatsRoute} />
 
         {chatsRoute ? (
@@ -294,7 +296,9 @@ function RootNav() {
                 style={{
                   flex: 1,
                   borderRadius: 22,
-                  backgroundColor: theme.bg,
+                  // как шторка на телефоне: сессии лежат на серой панели,
+                  // а не на чёрном — иначе левый край выглядит провалом
+                  backgroundColor: theme.surface,
                   borderWidth: 1,
                   borderColor: theme.border,
                   overflow: "hidden",
