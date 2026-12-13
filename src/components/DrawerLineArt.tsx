@@ -62,6 +62,26 @@ const DEPTS: { key: string; title: string; icon: AppIconName; route: string }[] 
   { key: "settings", title: "Настройки", icon: "settings", route: "Settings" },
 ];
 
+/**
+ * Опорные точки затемнения — как в шапке чата: 64 стопа по smoothstep.
+ * Двухточечный градиент на OLED даёт видимые полосы, именно из-за него
+ * кромки панели выглядели «полосчато».
+ */
+function fadeStops(bg: string, reverse = false): any {
+  const m = /^#([0-9a-f]{6})$/i.exec(String(bg || "").trim());
+  const r = m ? parseInt(m[1].slice(0, 2), 16) : 0;
+  const g = m ? parseInt(m[1].slice(2, 4), 16) : 0;
+  const b = m ? parseInt(m[1].slice(4, 6), 16) : 0;
+  const out: string[] = [];
+  for (let i = 0; i < 64; i++) {
+    const u = i / 63;
+    const a = 1 - u * u * (3 - 2 * u);
+    out.push(`rgba(${r},${g},${b},${Number(a.toFixed(4))})`);
+  }
+  return reverse ? out.reverse() : out;
+}
+const fadeStopsDown = (bg: string) => fadeStops(bg, true);
+
 export const DrawerLineArt = React.memo(function DrawerLineArt({
   width = 320,
   visible,
@@ -308,56 +328,60 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
             paddingBottom: kb > 0 ? kb + 8 : insets.bottom + 12,
           }]}
         >
-            {/* Капсула и поиск лежат ПОВЕРХ списка — как композер в чате:
-                список уходит под них, а не живёт между ними. Поэтому
-                затемнения короткие (14 px), а не по 20 px с двух сторон. */}
+          {/* Как в чате: капсула и поиск лежат поверх списка БЕЗ подложки,
+              а под ними только короткий мягкий спад. Раньше здесь были
+              сплошные блоки высотой 52/56 px — они и «съедали» место. */}
+          <View style={{ flex: 1 }}>
             <ScrollView
               style={{ flex: 1 }}
               bounces={false}
               keyboardShouldPersistTaps="never"
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingTop: 68, paddingBottom: 74 }}
+              contentContainerStyle={{ paddingTop: 64, paddingBottom: 62 }}
             >
               {panelBody}
             </ScrollView>
 
-            {/* Главное действие — белая капсула: стоит на месте, не уезжает
-                при прокрутке списка, под ней короткий спад. */}
-            <View pointerEvents="box-none" style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
-              <View style={{ height: 52, backgroundColor: theme.surface }} />
-              <LinearGradient pointerEvents="none" colors={[theme.surface, theme.surface + "00"]} style={{ height: 14 }} />
-              <View
-                pointerEvents="box-none"
-                style={{ position: "absolute", top: 0, left: 0, right: 0, flexDirection: "row", alignItems: "center", marginHorizontal: 22 }}
+            {/* кромки: 36 px, 64 стопа — двухточечный градиент на OLED
+                читался полосами, как и в шапке чата */}
+            <LinearGradient
+              pointerEvents="none"
+              colors={fadeStops(theme.surface)}
+              style={{ position: "absolute", top: 0, left: 0, right: 0, height: 36 }}
+            />
+            <LinearGradient
+              pointerEvents="none"
+              colors={fadeStopsDown(theme.surface)}
+              style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 36 }}
+            />
+
+            {/* Главное действие — белая капсула: стоит на месте, список уходит
+                под неё, как переписка под капсулой ввода в чате. */}
+            <View pointerEvents="box-none" style={{ position: "absolute", top: 0, left: 22, right: 22 }}>
+              <Pressable
+                onPress={onNewChat}
+                style={({ pressed }) => ({
+                  height: 50,
+                  borderRadius: 25,
+                  backgroundColor: pressed ? theme.accentHi : theme.accent,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                })}
+                accessibilityRole="button"
+                accessibilityLabel={t("newSession")}
               >
-                <Pressable
-                  onPress={onNewChat}
-                  style={({ pressed }) => ({
-                    flex: 1,
-                    height: 50,
-                    borderRadius: 25,
-                    backgroundColor: pressed ? theme.accentHi : theme.accent,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 8,
-                  })}
-                  accessibilityRole="button"
-                  accessibilityLabel={t("newSession")}
-                >
-                  <AppIcon name="plus" color={theme.onAccent} size={18} />
-                  <Text numberOfLines={1} style={{ color: theme.onAccent, fontSize: 16, fontWeight: "600" }}>{t("newSession")}</Text>
-                </Pressable>
-              </View>
+                <AppIcon name="plus" color={theme.onAccent} size={18} />
+                <Text numberOfLines={1} style={{ color: theme.onAccent, fontSize: 16, fontWeight: "600" }}>{t("newSession")}</Text>
+              </Pressable>
             </View>
 
-            {/* Поиск поверх списка снизу, над ним такой же короткий спад. */}
-            <View pointerEvents="box-none" style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}>
-              <LinearGradient pointerEvents="none" colors={[theme.surface + "00", theme.surface]} style={{ height: 14 }} />
-              <View style={{ height: 56, backgroundColor: theme.surface, paddingHorizontal: 22, paddingTop: 8, paddingBottom: 4 }}>
-                <SearchFab key={`s${searchSeq}`} inline boxW={W - 12} value={q} onChange={setQ} />
-              </View>
+            {/* Поиск так же лежит поверх списка снизу. */}
+            <View pointerEvents="box-none" style={{ position: "absolute", bottom: 0, left: 22, right: 22 }}>
+              <SearchFab key={`s${searchSeq}`} inline boxW={W - 12} value={q} onChange={setQ} />
             </View>
+          </View>
         </Reanimated.View>
     </View>
   );
