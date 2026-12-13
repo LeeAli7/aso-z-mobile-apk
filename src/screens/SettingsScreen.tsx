@@ -278,7 +278,13 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
       const sessions = await loadSessions();
       dispatch({ type: "SET_SESSIONS", sessions: sessions as any });
       const activeId = await AsyncStorage.getItem("aso_active");
-      dispatch({ type: "SET_ACTIVE", sessionId: activeId });
+      // В файле мог быть пустой/чужой активный id — тогда чат открывался
+      // пустым при живых сессиях. Проверяем, как при первом запуске.
+      const ok = sessions.some((s: any) => s?.id && s.id === activeId);
+      dispatch({
+        type: "SET_ACTIVE",
+        sessionId: ok ? activeId : (sessions[0] as any)?.id ?? null,
+      });
     } catch {}
     showToast("ok", res.message);
   }, [dispatch]);

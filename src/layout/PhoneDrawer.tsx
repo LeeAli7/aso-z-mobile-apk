@@ -11,7 +11,7 @@
  * принадлежат чатам и здесь не нужны, отделы занимают их место.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, View, useWindowDimensions } from "react-native";
+import { BackHandler, Pressable, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { Path as SvgPath, Svg } from "react-native-svg";
 import Animated, {
@@ -28,11 +28,11 @@ import { useApp } from "../store/AppStore";
 
 const OPEN_MS = 280;
 const EASE = REasing.bezier(0.22, 0.68, 0.2, 1);
-/** Кромка, с которой начинается свайп открытия: четверть экрана, но не больше
- *  96 dp. Сама системная зона «назад» (~20 dp) свайп всё равно забирает —
- *  поэтому полоса должна быть заметно шире неё, иначе от «кромки» остаётся
- *  20–44 dp, куда палец не попадает. */
-const edgeBand = (w: number) => Math.min(Math.round(w * 0.25), 96);
+/** Кромка, с которой начинается свайп открытия: до 40 % ширины, но не больше
+ *  176 dp. Системная зона «назад» (~20 dp) свайп всё равно забирает, поэтому
+ *  полоса должна быть заметно шире неё, а палец на 411 dp обычно лежит
+ *  около 96–150 dp — в 44 dp он не попадал вовсе. */
+const edgeBand = (w: number) => Math.min(Math.round(w * 0.4), 176);
 /** Радиус окна — тот же, что у окна чата. */
 const CORNER = 26;
 /** Пустые списки — стабильные ссылки, иначе React.memo панели не срабатывает. */
@@ -56,23 +56,25 @@ export function PhoneDrawer({
    *  вызывать обычную JS-функцию. */
   const band = edgeBand(width);
 
-  // Диагностика: видно, доходит ли до панели смена раздела и с какой полосой
-  // она живёт. Строки уйдут в лог Metro.
-  useEffect(() => {
-    console.log("[pd] раздел", chats ? "чаты (панель выкл)" : "не чаты (панель вкл)", "w", width, "band", band);
-  }, [chats, width, band]);
-
   const [open, setOpen] = useState(false);
   const openRef = useRef(false);
   const prog = useSharedValue(0);
+  // Открыто ли окно — в shared value: обычный ref в worklet-е «запекается»
+  // на момент создания жеста, и отмена жеста тянула окно в закрытое состояние
+  // при открытой панели.
+  const openS = useSharedValue(0);
   const start = useSharedValue(0);
   const touchX = useSharedValue(0);
   const touchY = useSharedValue(0);
 
-  const settle = useCallback((v: boolean) => {
-    openRef.current = v;
-    setOpen(v);
-  }, []);
+  const settle = useCallback(
+    (v: boolean) => {
+      openRef.current = v;
+      openS.value = v ? 1 : 0;
+      setOpen(v);
+    },
+    [openS],
+  );
 
   const hide = useCallback(() => {
     if (!openRef.current) return;
@@ -80,13 +82,13 @@ export function PhoneDrawer({
     prog.value = withTiming(0, { duration: OPEN_MS, easing: EASE });
   }, [prog, settle]);
 
-  // Ушли в Чаты — панели там нет. Догоняющую анимацию не играем: окно
-  // встаёт на место в том же кадре, иначе оно 280 мс едет уже без панели.
+  // Ушли в Чаты или панель ушла со своего места — догоняющую анимацию не
+  // играем: окно встаёт на место в том же кадре, иначе оно 280 мс едет уже
+  // без панели, а на её месте висит серая полоса.
   useEffect(() => {
-    if (!chats || !openRef.current) return;
     cancelAnimation(prog);
     prog.value = 0;
-    settle(false);
+    if (chats) settle(false);
   }, [chats, prog, settle]);
 
   // Системная «назад» закрывает панель, а не приложение.
@@ -110,7 +112,6 @@ export function PhoneDrawer({
           if (!t) return;
           touchX.value = t.x;
           touchY.value = t.y;
-          console.log("[pd] down", Math.round(t.x), Math.round(t.y), "chats", chats, "band", band);
         })
         .onTouchesMove((e, m) => {
           const t = e.allTouches[0];
@@ -120,26 +121,19 @@ export function PhoneDrawer({
           const closed = prog.value < 0.02;
           const opened = prog.value > 0.98;
           // Закрытая панель открывается от левой полосы: иначе горизонтальный
-          // свайп по слайдеру или таблице тянул бы панель.
-          if (closed && touchX.value > band) {
-            console.log("[pd] reject: старт вне полосы", Math.round(touchX.value), ">", band);
-            return m.fail();
-          }
+          // свайп по слайдеру или таблице тянул бы панель. Но за полосой не
+          // «отменяем» жест, а просто не начинаем — иначе касание, начатое
+          // правее, сгорало целиком, и свайп приходилось повторять.
+          if (closed && touchX.value > band) return;
           const dirOk = closed ? dx > 0 : opened ? dx < 0 : true;
-          if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.6 && dirOk) {
-            console.log("[pd] activate", Math.round(dx), Math.round(dy));
-            m.activate();
-          }
-          // Отказ только когда движение явно вертикальное: раньше жест умирал
-          // от любого случайного сдвига вниз, и панель «не открывалась».
-          else if (Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx)) {
-            console.log("[pd] reject: вертикальный", Math.round(dx), Math.round(dy));
-            m.fail();
-          }
+          // 12 px и угол ±40°: жест не должен требовать снайперской точности.
+          if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2 && dirOk) m.activate();
+          // Отказ только когда движение явно вертикальное (прокрутка списка).
+          else if (Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx)) m.fail();
         })
         .onStart((e) => {
-          // translationX считается от точки касания, а жест включается на 26 px
-          // позже: компенсируем, иначе окно прыгало на эти пиксели в первом кадре
+          // translationX считается от точки касания, а жест включается позже:
+          // компенсируем, иначе окно прыгало на эти пиксели в первом кадре
           start.value = prog.value - e.translationX / (drawerW || 1);
         })
         .onUpdate((e) => {
@@ -148,15 +142,17 @@ export function PhoneDrawer({
         })
         .onEnd((e, success) => {
           if (!success) {
-            prog.value = withTiming(openRef.current ? 1 : 0, { duration: 220, easing: EASE });
+            prog.value = withTiming(openS.value ? 1 : 0, { duration: 220, easing: EASE });
             return;
           }
+          // 300 dp/с — обычный короткий флик; 0.30 открытой панели хватает,
+          // чтобы «почти получилось» не отбрасывало окно назад.
           const want =
-            e.velocityX > 420 ? true : e.velocityX < -420 ? false : prog.value > 0.45;
+            e.velocityX > 300 ? true : e.velocityX < -300 ? false : prog.value > 0.3;
           prog.value = withTiming(want ? 1 : 0, { duration: OPEN_MS, easing: EASE });
           runOnJS(settle)(want);
         }),
-    [band, chats, drawerW, prog, settle, start, touchX, touchY],
+    [band, chats, drawerW, openS, prog, settle, start, touchX, touchY],
   );
 
   // Окно уезжает вправо на ширину панели и на столько же теряет верх/низ —
@@ -182,10 +178,14 @@ export function PhoneDrawer({
   const label = useCallback((k: any) => String(k), []);
   const navTo = useCallback(
     (r: string) => {
-      hide();
+      // Раздел под панелью уже другой: закрываем панель в том же кадре, а не
+      // тянем окно назад 280 мс с пустой панелью на виду.
+      cancelAnimation(prog);
+      prog.value = 0;
+      settle(false);
       onNavigate(r);
     },
-    [hide, onNavigate],
+    [onNavigate, prog, settle],
   );
 
   return (
@@ -227,6 +227,16 @@ export function PhoneDrawer({
               />
             </Svg>
           </Animated.View>
+        )}
+
+        {/* Полоска окна, оставшаяся справа от панели, — ручка панели, а не
+            раздел: тап закрывает. Без неё тап по краю нажимал то, что под
+            ним спрятано (стрелку «назад», карточку проекта). */}
+        {chats || !open ? null : (
+          <Pressable
+            onPress={hide}
+            style={{ position: "absolute", left: drawerW, right: 0, top: 0, bottom: 0, zIndex: 12 }}
+          />
         )}
 
         {chats ? null : (

@@ -1195,16 +1195,15 @@ const cornerStyle = useAnimatedStyle(() => ({
       if (active) {
         dispatch({ type: "UPDATE_SESSION", sessionId: active.id, patch: { modelId: m.modelName } });
       } else {
-        const sid = genId();
-        dispatch({ type: "ADD_SESSION", session: {
-          id: sid, name: t("chat_title"), messages: [], modelId: m.modelName,
-          createdAt: Date.now(), updatedAt: Date.now(),
-        }});
+        // Нет открытой сессии — берём существующую пустую, а не создаём ещё
+        // одну: выбор модели в пустом состоянии плодил вторые «New chat».
+        const sid = newChatIfIdle();
+        dispatch({ type: "UPDATE_SESSION", sessionId: sid, patch: { modelId: m.modelName } });
         setActive(sid);
       }
       setDefaultModel(m.modelName);
     },
-    [active, dispatch, setActive, setDefaultModel, t],
+    [active, dispatch, newChatIfIdle, setActive, setDefaultModel],
   );
 
   // Автоскролл вниз — ТОЛЬКО если пользователь уже у нижней кромки.
@@ -1569,12 +1568,19 @@ const cornerStyle = useAnimatedStyle(() => ({
       // targetSession: крон-запуски идут в СВОЮ сессию, а не в открытую
       let sid = opts?.sessionId ?? active?.id;
       if ((!content && !resume) || isStreaming(sid)) return;
+      // /new разбираем до создания сессии: иначе при пустом состоянии
+      // появлялась лишняя сессия «/new» с транскриптом самой команды.
+      if (content === "/new") {
+        const id = newChatIfIdle();
+        setActive(id);
+        setText("");
+        setAttachments([]);
+        scrollBottom();
+        return;
+      }
       if (!sid) {
-        sid = genId();
-        dispatch({ type: "ADD_SESSION", session: {
-          id: sid, name: content.slice(0, 40) || "New chat",
-          messages: [], modelId: null, createdAt: Date.now(), updatedAt: Date.now(),
-        }});
+        // Не плодим пустую сессию: если она уже есть — пишем в неё.
+        sid = newChatIfIdle();
         setActive(sid);
       }
 
@@ -2127,7 +2133,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         trace("turn", `ход закрыт: ${model.modelName} за ${Math.round(spent / 100) / 10} с, токенов стрима ${streamStatsRef.current[sid]?.tok ?? 0}`);
       }
     },
-    [active, dispatch, model, setActive, scrollBottom, attachments, runSlashCommand, streamingSessions, prefs.ctx, prefs.reasoning],
+    [active, dispatch, model, setActive, scrollBottom, attachments, runSlashCommand, streamingSessions, prefs.ctx, prefs.reasoning, newChatIfIdle],
   );
 
   // ── Cron-раннер автозадач (P2.2) ──
@@ -2165,6 +2171,7 @@ const cornerStyle = useAnimatedStyle(() => ({
               updatedAt: Date.now(),
               cron: true,
             },
+            activate: false,
           });
           void sendText(prompt, { sessionId: cronId }).then(() => {
             void setJobResult(job.id, "выполнена").catch(() => {});
@@ -2573,7 +2580,7 @@ const cornerStyle = useAnimatedStyle(() => ({
       state.sessions
         .map(
           (s) =>
-            `${s.id}|${s.name}|${s.pinned ? 1 : 0}|${s.cron ? 1 : 0}|${s.messages.length}|${Math.floor(s.updatedAt / 60000)}`,
+            `${s.id}|${s.name ?? ""}|${s.pinned ? 1 : 0}|${s.cron ? 1 : 0}|${s.messages.length}|${s.updatedAt}`,
         )
         .join("\n"),
     [state.sessions],
@@ -2602,6 +2609,9 @@ const cornerStyle = useAnimatedStyle(() => ({
   const drawerNewChat = useCallback(() => {
     const id = newChatIfIdle();
     setActive(id);
+    // Черновик не тащим в новый чат: иначе набранный текст улетал не туда.
+    setText("");
+    setAttachments([]);
     setDrawerOpen(false);
   }, [newChatIfIdle, setActive]);
   const drawerSessionMenu = useCallback((ss: Session, pt?: { x: number; y: number }) => {

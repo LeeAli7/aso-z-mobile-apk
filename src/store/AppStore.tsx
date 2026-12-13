@@ -115,7 +115,7 @@ type Action =
   | { type: "SET_CUSTOM_MODELS"; models: ModelInfo[] }
   | { type: "SET_SYNC"; status: string; syncing?: boolean }
   | { type: "SET_DEVICE"; deviceId: string }
-  | { type: "ADD_SESSION"; session: Session }
+  | { type: "ADD_SESSION"; session: Session; activate?: boolean }
   | { type: "UPDATE_SESSION"; sessionId: string; patch: Partial<Session> }
   | { type: "SET_SESSIONS"; sessions: Session[] }
   | { type: "SET_ACTIVE"; sessionId: string | null }
@@ -180,16 +180,24 @@ function reducer(state: State, action: Action): State {
       // и списки падают на первой же сессии без массива сообщений.
       return {
         ...state,
-        sessions: action.sessions.map((s) => ({
-          ...s,
-          messages: Array.isArray(s.messages) ? s.messages : [],
-        })),
+        sessions: action.sessions
+          .filter((s) => s && typeof s === "object")
+          .map((s) => ({
+            ...s,
+            id: s.id || genId(),
+            name: s.name || "New chat",
+            updatedAt: s.updatedAt || s.createdAt || Date.now(),
+            messages: Array.isArray(s.messages) ? s.messages.filter(Boolean) : [],
+          })),
       };
     case "ADD_SESSION":
       return {
         ...state,
         sessions: [action.session, ...state.sessions],
-        activeSessionId: action.session.id,
+        // Крон-сессии создаются в фоне и не должны переключать открытый чат:
+        // автозадача уводила пользователя из его переписки посреди набора.
+        activeSessionId:
+          action.activate === false ? state.activeSessionId : action.session.id,
       };
     case "UPDATE_SESSION":
       return {
@@ -252,13 +260,21 @@ function reducer(state: State, action: Action): State {
             : s,
         ),
       };
-    case "DELETE_SESSION":
-      return {
-        ...state,
-        sessions: state.sessions.filter((s) => s.id !== action.sessionId),
-        activeSessionId:
-          state.activeSessionId === action.sessionId ? null : state.activeSessionId,
-      };
+    case "DELETE_SESSION": {
+      const rest = state.sessions.filter((s) => s.id !== action.sessionId);
+      if (state.activeSessionId !== action.sessionId) {
+        return { ...state, sessions: rest };
+      }
+      // Удалили открытый чат — открываем следующий нормальный, а не пустоту:
+      // раньше в чате оставался экран «нет сессии», хотя чаты были.
+      const next =
+        [...rest]
+          .filter((s) => !s.cron)
+          .sort((a, b) => (a.pinned === b.pinned ? b.updatedAt - a.updatedAt : a.pinned ? -1 : 1))[0] ??
+        rest[0] ??
+        null;
+      return { ...state, sessions: rest, activeSessionId: next?.id ?? null };
+    }
     default:
       return state;
   }
@@ -482,7 +498,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // messages может не быть вовсе: импорт сессий кладёт в стор сырой JSON.
     // Без ?. первая же кнопка «Новый чат» роняла приложение.
     const idle = (x: Session) =>
-      !x.cron && !x.titleEdited && !x.projectId && (x.messages?.length ?? 0) === 0;
+      !x.cron &&
+      !x.titleEdited &&
+      !x.projectId &&
+      !x.pinned &&
+      (x.messages?.length ?? 0) === 0;
     const cur = st.sessions.find((x) => x.id === st.activeSessionId);
     if (cur && idle(cur)) return cur.id;
     const spare = [...st.sessions].filter(idle).sort((a, b) => b.createdAt - a.createdAt)[0];

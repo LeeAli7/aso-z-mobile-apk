@@ -22,7 +22,7 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
         if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
         return b.updatedAt - a.updatedAt;
       })
-      .filter((x) => !s || x.name.toLowerCase().includes(s));
+      .filter((x) => !s || (x.name ?? "").toLowerCase().includes(s));
   }, [state.sessions, q]);
 
   const [boxW, setBoxW] = useState(0);
