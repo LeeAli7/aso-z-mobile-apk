@@ -12,6 +12,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
   Easing,
+  Keyboard,
   Modal,
   Pressable,
   ScrollView,
@@ -135,6 +136,14 @@ export function DrawerLineArt({
     transform: [{ translateX: (prog.value - 1) * W }],
   }));
   const [modelsExpanded, setModelsExpanded] = useState(false);
+  // Клавиатура: edge-to-edge Android не сжимает окно, поэтому поиск в футере
+  // уезжал под IME. Поднимаем низ панели сами — на высоту клавиатуры.
+  const [kb, setKb] = useState(0);
+  useEffect(() => {
+    const a = Keyboard.addListener("keyboardDidShow", (e) => setKb(e.endCoordinates.height));
+    const b = Keyboard.addListener("keyboardDidHide", () => setKb(0));
+    return () => { a.remove(); b.remove(); };
+  }, []);
 
   const row = (icon: AppIconName, title: string, onPress: () => void, active?: boolean, sub?: string) => (
     <Pressable
@@ -167,11 +176,24 @@ export function DrawerLineArt({
   // открытии монтируется весь список (иконки, строки) и панель «думает».
   const [listOn, setListOn] = useState(false);
   useEffect(() => {
-    if (!visible) { setListOn(false); return; }
-    // 170 мс: панель выезжает, и вместо пустоты видно скелетон с бликом —
-    // список подставляется уже на месте, без «прыжка» из ничего.
-    const t = setTimeout(() => setListOn(true), 170);
+    if (visible) {
+      // 170 мс: панель выезжает, и вместо пустоты видно скелетон с бликом —
+      // список подставляется уже на месте, без «прыжка» из ничего.
+      const t = setTimeout(() => setListOn(true), 170);
+      return () => clearTimeout(t);
+    }
+    // На закрытии снимаем список только ПОСЛЕ выезда: иначе вместо сессий
+    // на глазах появлялись пять полосок-скелетона.
+    const t = setTimeout(() => setListOn(false), 320);
     return () => clearTimeout(t);
+  }, [visible]);
+
+  // Закрыли панель — свернуть дерево моделей и снять фильтр, иначе следующее
+  // открытие показывает не чаты, а список моделей и обрезанный список.
+  useEffect(() => {
+    if (visible) return;
+    setModelsExpanded(false);
+    if (search) onSearchChange?.("");
   }, [visible]);
 
   // ── Планшет: панель в потоке, иконки закреплены ──────────────────────
@@ -371,7 +393,8 @@ export function DrawerLineArt({
 
   const panelBody = (
     <>
-            <View style={{ height: 8 }} />
+            {/* отступ сверху: строка «Проекты» не должна попадать под затемнение */}
+            <View style={{ height: 20 }} />
 
             {DEPTS.map((d) => row(d.icon, d.title, () => onNavigate(d.route)))}
 
@@ -411,7 +434,7 @@ export function DrawerLineArt({
                 );
               })}
 
-            {!listOn ? (
+            {visible && !listOn ? (
               <View style={{ paddingTop: 14 }}>
                 {[186, 232, 154, 208, 172].map((w, i) => (
                   <View key={i} style={{ height: 44, paddingHorizontal: 22, justifyContent: "center" }}>
@@ -485,8 +508,10 @@ export function DrawerLineArt({
             // как капсула ввода и кнопки моделей: панель на том же уровне
             // поверхности, поэтому в открытом виде заметно выделяется
             backgroundColor: theme.surface,
+            overflow: "hidden",
             paddingTop: insets.top + 18,
-            paddingBottom: insets.bottom + 12,
+            // при поднятой клавиатуре низ панели уходит вверх вместе с ней
+            paddingBottom: kb > 0 ? kb + 8 : insets.bottom + 12,
           }, slideStyle]}
         >
             {/* Главное действие — белая капсула: стоит на месте, не уезжает
@@ -508,7 +533,7 @@ export function DrawerLineArt({
                 accessibilityLabel={t("newSession")}
               >
                 <AppIcon name="plus" color={theme.onAccent} size={18} />
-                <Text style={{ color: theme.onAccent, fontSize: 16, fontWeight: "600" }}>{t("newSession")}</Text>
+                <Text numberOfLines={1} style={{ color: theme.onAccent, fontSize: 16, fontWeight: "600" }}>{t("newSession")}</Text>
               </Pressable>
             </View>
           <View style={{ flex: 1 }}>
@@ -516,7 +541,7 @@ export function DrawerLineArt({
               bounces={false}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 8 }}
+              contentContainerStyle={{ paddingBottom: 28 }}
             >
               {panelBody}
             </ScrollView>
@@ -535,7 +560,7 @@ export function DrawerLineArt({
           {/* Поиск живёт в собственном футере: раньше кружок лежал поверх
               списка, и тап по нему попадал в сессию под ним. */}
           <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: 4 }}>
-            <SearchFab inline boxW={W - 44} value={search} onChange={onSearchChange} />
+            <SearchFab inline boxW={W - 12} value={search} onChange={onSearchChange} />
           </View>
         </Reanimated.View>
     </View>
