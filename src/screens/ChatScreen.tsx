@@ -5,6 +5,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
+  BackHandler,
   Dimensions,
   Easing,
   FlatList,
@@ -488,6 +489,17 @@ const cornerStyle = useAnimatedStyle(() => ({
   // модели и пузыри остаются на своих местах.
   // Ширина телефонной панели. Не впритык к экрану: справа остаётся полоса
   // чата, на которой и читается скруглённый угол окна.
+
+  // Системная «назад» при открытой панели закрывает её, а не приложение:
+  // раньше единственным способом были свайп и тап по полоске.
+  useEffect(() => {
+    if (tablet || !drawerOpen) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setDrawerOpen(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [drawerOpen, tablet]);
 
   useEffect(() => {
     drawerOpenRef.current = drawerOpen;
@@ -2413,14 +2425,20 @@ const cornerStyle = useAnimatedStyle(() => ({
     return o;
   }, [state.sessions, streamingSessions]);
 
-  const sessionList = [...state.sessions]
-    .sort((a, b) => {
-      if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
-      return b.updatedAt - a.updatedAt;
-    })
-    .filter((x) => !search.trim() || x.name.toLowerCase().includes(search.trim().toLowerCase()));
-  const chatSessions = sessionList.filter((x) => !x.cron);
-  const cronSessions = sessionList.filter((x) => !!x.cron);
+  // Фильтр и сортировка — только при смене сессий или запроса: раньше массив
+  // пересобирался на каждый рендер, в том числе на каждый токен стрима.
+  const sessionList = useMemo(
+    () =>
+      [...state.sessions]
+        .sort((a, b) => {
+          if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
+          return b.updatedAt - a.updatedAt;
+        })
+        .filter((x) => !search.trim() || x.name.toLowerCase().includes(search.trim().toLowerCase())),
+    [state.sessions, search],
+  );
+  const chatSessions = useMemo(() => sessionList.filter((x) => !x.cron), [sessionList]);
+  const cronSessions = useMemo(() => sessionList.filter((x) => !!x.cron), [sessionList]);
 
   return (
     <Reanimated.View style={[{ flex: 1 }, rootStyle]}>
