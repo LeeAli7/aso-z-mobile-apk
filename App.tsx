@@ -42,6 +42,7 @@ import { Rail } from "./src/components/Rail";
 import { SessionsWindow } from "./src/components/SessionsWindow";
 import { computeWindows } from "./src/layout/windows";
 import { WinProvider } from "./src/layout/winCtx";
+import { PhoneDrawer } from "./src/layout/PhoneDrawer";
 
 /**
  * Проверка доступа к хранилищу при каждом запуске приложения (п.3).
@@ -248,13 +249,15 @@ function RootNav() {
   // Окна, рельса и живой край — только планшет.
   if (!L.tablet) {
     return (
-      <NavigationContainer
-        theme={navTheme}
-        ref={navRef}
-        onStateChange={syncRoute}
-      >
-        {stack}
-      </NavigationContainer>
+      <PhoneDrawer chats={route === "Main"} onNavigate={go}>
+        <NavigationContainer
+          theme={navTheme}
+          ref={navRef}
+          onStateChange={syncRoute}
+        >
+          {stack}
+        </NavigationContainer>
+      </PhoneDrawer>
     );
   }
 

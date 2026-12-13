@@ -2668,7 +2668,9 @@ const cornerStyle = useAnimatedStyle(() => ({
             <BgIndicator theme={theme} count={bgCount} onPress={openBg} />
           </Reanimated.View>
           {/* Выбор модели — справа, габариты как у бургера: высота touchTarget, капсула. */}
-          <View onLayout={measurePill} style={{ opacity: modelPickerOpen ? 0 : 1 }}>
+          {/* Капсулу не гасим: окно раскрывается поверх неё из того же
+              прямоугольника — кнопка как бы превращается в окно. */}
+          <View onLayout={measurePill}>
           <Pressable
             ref={pillRef as any}
             onLayout={measurePill}

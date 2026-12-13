@@ -100,6 +100,7 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
   onSelectSession,
   cronSessions = [],
   onSessionMenu,
+  chats = true,
 }: {
   /** ширина телефонной панели */
   width?: number;
@@ -121,6 +122,12 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
   cronSessions?: Session[];
   /** Долгое нажатие по сессии — мини-окно действий. */
   onSessionMenu?: (s: Session, point?: { x: number; y: number }) => void;
+  /**
+   * Раздел «Чаты» открыт. В остальных разделах панель — только навигация:
+   * список сессий, капсула «Новый чат» и поиск исчезают, отделы занимают
+   * их место. Панель при этом та же — открывается свайпом от левого края.
+   */
+  chats?: boolean;
 }) {
   const insets = useSafeAreaInsets();
   // Высота нужна, чтобы клавиатура не вытолкнула весь список: в сплит-экране
@@ -217,6 +224,7 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
     <>
             {DEPTS.map((d) => row(d.icon, d.title, () => onNavigate(d.route)))}
 
+            {!chats ? null : (<>
             {/* Модель — вторичная строка, без отдельной иконки отдела. */}
             <Pressable
               onPress={() => setModelsExpanded((v) => !v)}
@@ -311,6 +319,7 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
                 })}
               </View>
             ))}
+          </>)}
           </>
   );
 
@@ -349,11 +358,12 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
               bounces={false}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingTop: 64, paddingBottom: 62 }}
+              contentContainerStyle={chats ? { paddingTop: 64, paddingBottom: 62 } : { paddingTop: 8, paddingBottom: 24 }}
             >
               {panelBody}
             </ScrollView>
 
+            {!chats ? null : (<>
             {/* кромки: 36 px, 64 стопа — двухточечный градиент на OLED
                 читался полосами, как и в шапке чата */}
             <LinearGradient
@@ -393,6 +403,7 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
             <View pointerEvents="box-none" style={{ position: "absolute", bottom: 0, left: 22, right: 22 }}>
               <SearchFab key={`s${searchSeq}`} inline boxW={W - 12} value={q} onChange={setQ} />
             </View>
+            </>)}
           </View>
         </Reanimated.View>
     </View>

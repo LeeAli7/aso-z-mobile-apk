@@ -134,14 +134,25 @@ export function ModelPickerPopover({
       left: leftTo + (anchor.x - leftTo) * (1 - q),
       width: anchor.w + (W - anchor.w) * q,
       height: anchor.h + (winH - anchor.h) * q,
+      // от капсулы (r 26) к окну (r 20): на первом кадре рамка ровно
+      // совпадает с кнопкой и по цвету, и по скруглению
       borderRadius: 26 + (20 - 26) * q,
     };
   });
-  const shell = useAnimatedStyle(() => ({ opacity: p.value > 0.001 ? 1 : 0 }));
-  const body = useAnimatedStyle(() => ({ opacity: p.value * p.value }));
+  // Рамка не гаснет: в первом кадре она ровно на кнопке, того же цвета и
+  // радиуса, поэтому морф читается как «кнопка раскрылась», а не как
+  // «кнопка исчезла — окно появилось».
+  const shell = useAnimatedStyle(() => ({ opacity: 1 }));
+  // Содержимое раньше проступало уже на половине роста, и его успевало
+  // видно обрезанным растущей рамкой. Теперь окно сначала раскрывается,
+  // и только потом проявляется содержимое.
+  const body = useAnimatedStyle(() => {
+    const v = Math.min(1, Math.max(0, (p.value - 0.42) / 0.58));
+    return { opacity: v * v * (3 - 2 * v) };
+  });
   // список и нижняя панель поднимаются вместе с ростом окна, а не появляются готовыми
-  const listRise = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - p.value) * 14 }] }));
-  const footRise = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - p.value) * 22 }] }));
+  const listRise = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - p.value) * 6 }] }));
+  const footRise = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - p.value) * 10 }] }));
   // карточка выезжает из-под окна: чуть вверх + проявляется
   const card = useAnimatedStyle(() => ({
     opacity: cardP.value,
