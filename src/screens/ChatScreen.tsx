@@ -260,12 +260,6 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   transform: [{ translateX: (drawerW || 0) * drawerProg.value }],
 }));
 // под окном — поверхность панели: сквозь скруглённые углы видно серый, а не чёрный
-// Плавное затемнение вдоль шва: у самой панели — её же серый, дальше в ноль.
-// Живёт отдельным слоем НАД окном (окно ничего не обрезает), поэтому видно всегда.
-const seamStyle = useAnimatedStyle(() => ({
-  opacity: tablet ? 0 : drawerProg.value,
-  transform: [{ translateX: (drawerW || 0) * drawerProg.value }],
-}));
 const rootStyle = useAnimatedStyle(() => ({
   backgroundColor: tablet ? "transparent" : theme.bg,
 }));
@@ -3312,21 +3306,6 @@ const rootStyle = useAnimatedStyle(() => ({
       </Sheet>
       </Reanimated.View>
 
-      {/* Мягкая серая полоса на кромке: панель не обрывается в чёрное */}
-      {tablet ? null : (
-        <Reanimated.View
-          pointerEvents="none"
-          style={[{ position: "absolute", left: 0, top: 0, bottom: 0, width: 46, zIndex: 15 }, seamStyle]}
-        >
-          <LinearGradient
-            colors={[theme.surface, "rgba(21,20,25,0.72)", "rgba(21,20,25,0.28)", "rgba(21,20,25,0)"]}
-            locations={[0, 0.32, 0.66, 1]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={{ flex: 1 }}
-          />
-        </Reanimated.View>
-      )}
       {/* Шторка телефона: перо, отделы, поиск и сессии — всё как было. */}
       {tablet ? null : (
         <DrawerLineArt

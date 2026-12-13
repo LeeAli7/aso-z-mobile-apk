@@ -19,6 +19,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Reanimated, {
   Easing as REasing,
@@ -432,8 +433,6 @@ export function DrawerLineArt({
                 );
               })}
 
-            <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 14, marginHorizontal: 22 }} />
-
             {!listOn ? (
               <View style={{ paddingTop: 14 }}>
                 {[186, 232, 154, 208, 172].map((w, i) => (
@@ -508,18 +507,28 @@ export function DrawerLineArt({
             // как капсула ввода и кнопки моделей: панель на том же уровне
             // поверхности, поэтому в открытом виде заметно выделяется
             backgroundColor: theme.surface,
+            borderTopRightRadius: 26,
+            borderBottomRightRadius: 26,
             paddingTop: insets.top + 18,
             paddingBottom: insets.bottom + 12,
           }, slideStyle]}
         >
-          <ScrollView
-            bounces={false}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ paddingBottom: 8 }}
-          >
-            {panelBody}
-          </ScrollView>
+          <View style={{ flex: 1 }}>
+            <ScrollView
+              bounces={false}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: 8 }}
+            >
+              {panelBody}
+            </ScrollView>
+            {/* Список не обрывается линией у поиска — уходит в серый плавно */}
+            <LinearGradient
+              pointerEvents="none"
+              colors={[theme.surface + "00", theme.surface]}
+              style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 34 }}
+            />
+          </View>
           {/* Поиск живёт в собственном футере: раньше кружок лежал поверх
               списка, и тап по нему попадал в сессию под ним. */}
           <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: 4 }}>
