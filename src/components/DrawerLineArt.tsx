@@ -183,9 +183,6 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
 
   const panelBody = (
     <>
-            {/* отступ сверху: строка «Проекты» не должна попадать под затемнение */}
-            <View style={{ height: 20 }} />
-
             {DEPTS.map((d) => row(d.icon, d.title, () => onNavigate(d.route)))}
 
             {/* Модель — вторичная строка, без отдельной иконки отдела. */}
@@ -311,54 +308,56 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
             paddingBottom: kb > 0 ? kb + 8 : insets.bottom + 12,
           }]}
         >
-            {/* Главное действие — белая капсула: стоит на месте, не уезжает
-                при прокрутке списка, поэтому затемнение под ней чистое. */}
-            <View style={{ flexDirection: "row", alignItems: "center", marginHorizontal: 22, marginBottom: 16 }}>
-              <Pressable
-                onPress={onNewChat}
-                style={({ pressed }) => ({
-                  flex: 1,
-                  height: 50,
-                  borderRadius: 25,
-                  backgroundColor: pressed ? theme.accentHi : theme.accent,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 8,
-                })}
-                accessibilityRole="button"
-                accessibilityLabel={t("newSession")}
-              >
-                <AppIcon name="plus" color={theme.onAccent} size={18} />
-                <Text numberOfLines={1} style={{ color: theme.onAccent, fontSize: 16, fontWeight: "600" }}>{t("newSession")}</Text>
-              </Pressable>
-            </View>
-          <View style={{ flex: 1 }}>
+            {/* Капсула и поиск лежат ПОВЕРХ списка — как композер в чате:
+                список уходит под них, а не живёт между ними. Поэтому
+                затемнения короткие (14 px), а не по 20 px с двух сторон. */}
             <ScrollView
+              style={{ flex: 1 }}
               bounces={false}
               keyboardShouldPersistTaps="never"
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 28 }}
+              contentContainerStyle={{ paddingTop: 68, paddingBottom: 74 }}
             >
               {panelBody}
             </ScrollView>
-            {/* Плавные переходы сверху и снизу, как у шапки чата: короткие */}
-            <LinearGradient
-              pointerEvents="none"
-              colors={[theme.surface, theme.surface + "00"]}
-              style={{ position: "absolute", top: 0, left: 0, right: 0, height: 20 }}
-            />
-            <LinearGradient
-              pointerEvents="none"
-              colors={[theme.surface + "00", theme.surface]}
-              style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 20 }}
-            />
-          </View>
-          {/* Поиск живёт в собственном футере: раньше кружок лежал поверх
-              списка, и тап по нему попадал в сессию под ним. */}
-          <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: 4 }}>
-            <SearchFab key={`s${searchSeq}`} inline boxW={W - 12} value={q} onChange={setQ} />
-          </View>
+
+            {/* Главное действие — белая капсула: стоит на месте, не уезжает
+                при прокрутке списка, под ней короткий спад. */}
+            <View pointerEvents="box-none" style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
+              <View style={{ height: 52, backgroundColor: theme.surface }} />
+              <LinearGradient pointerEvents="none" colors={[theme.surface, theme.surface + "00"]} style={{ height: 14 }} />
+              <View
+                pointerEvents="box-none"
+                style={{ position: "absolute", top: 0, left: 0, right: 0, flexDirection: "row", alignItems: "center", marginHorizontal: 22 }}
+              >
+                <Pressable
+                  onPress={onNewChat}
+                  style={({ pressed }) => ({
+                    flex: 1,
+                    height: 50,
+                    borderRadius: 25,
+                    backgroundColor: pressed ? theme.accentHi : theme.accent,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 8,
+                  })}
+                  accessibilityRole="button"
+                  accessibilityLabel={t("newSession")}
+                >
+                  <AppIcon name="plus" color={theme.onAccent} size={18} />
+                  <Text numberOfLines={1} style={{ color: theme.onAccent, fontSize: 16, fontWeight: "600" }}>{t("newSession")}</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            {/* Поиск поверх списка снизу, над ним такой же короткий спад. */}
+            <View pointerEvents="box-none" style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}>
+              <LinearGradient pointerEvents="none" colors={[theme.surface + "00", theme.surface]} style={{ height: 14 }} />
+              <View style={{ height: 56, backgroundColor: theme.surface, paddingHorizontal: 22, paddingTop: 8, paddingBottom: 4 }}>
+                <SearchFab key={`s${searchSeq}`} inline boxW={W - 12} value={q} onChange={setQ} />
+              </View>
+            </View>
         </Reanimated.View>
     </View>
   );
