@@ -81,14 +81,11 @@ export function DrawerLineArt({
   streaming,
   activeId,
   onSelectSession,
-  search,
-  onSearchChange,
   onRename,
   onDelete,
   cronSessions = [],
   onSessionMenu,
   onPin,
-  prog,
   mode = "drawer",
   collapsed = false,
   railWidth = 320,
@@ -114,8 +111,6 @@ export function DrawerLineArt({
   streaming?: Record<string, boolean>;
   activeId?: string | null;
   onSelectSession: (id: string) => void;
-  search: string;
-  onSearchChange: (v: string) => void;
   onRename: (id: string) => void;
   onDelete: (id: string) => void;
   /** Сессии автозадач — отдельный раздел, не мешаются с ручными чатами. */
@@ -132,10 +127,13 @@ export function DrawerLineArt({
 }) {
   const insets = useSafeAreaInsets();
   const W = width;
-  const slideStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: (prog.value - 1) * W }],
-  }));
+  // Панель НЕ едет: она всегда стоит на своём месте под окном чата, и её
+  // открывает не она сама, а уехавшее окно. Раньше панель выезжала слева —
+  // из-за этого казалось, что она приходит из-за края, а не лежит снизу.
   const [modelsExpanded, setModelsExpanded] = useState(false);
+  // Поиск живёт внутри панели: раньше каждый символ пересобирал весь
+  // ChatScreen (3900 строк, пять шторок) — ввод заметно подтормаживал.
+  const [q, setQ] = useState("");
   // Клавиатура: edge-to-edge Android не сжимает окно, поэтому поиск в футере
   // уезжал под IME. Поднимаем низ панели сами — на высоту клавиатуры.
   const [kb, setKb] = useState(0);
@@ -193,7 +191,7 @@ export function DrawerLineArt({
   useEffect(() => {
     if (visible) return;
     setModelsExpanded(false);
-    if (search) onSearchChange?.("");
+    setQ("");
   }, [visible]);
 
   // ── Планшет: панель в потоке, иконки закреплены ──────────────────────
@@ -326,8 +324,8 @@ export function DrawerLineArt({
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, height: 38 }}>
             <AppIcon name="search" color={theme.dim} size={18} />
             <TextInput
-              value={search}
-              onChangeText={onSearchChange}
+              value={q}
+              onChangeText={setQ}
               placeholder="Поиск"
               placeholderTextColor={theme.dim}
               style={{ flex: 1, fontSize: 14.5, color: theme.text, paddingVertical: 2 }}
@@ -391,6 +389,12 @@ export function DrawerLineArt({
     );
   }
 
+  // Фильтр — тут, а не в ChatScreen: панель фильтрует свой список сама,
+  // и набор текста не трогает остальной экран.
+  const needle = q.trim().toLowerCase();
+  const shownSessions = needle ? sessions.filter((s) => s.name.toLowerCase().includes(needle)) : sessions;
+  const shownCron = needle ? cronSessions.filter((s) => s.name.toLowerCase().includes(needle)) : cronSessions;
+
   const panelBody = (
     <>
             {/* отступ сверху: строка «Проекты» не должна попадать под затемнение */}
@@ -444,8 +448,8 @@ export function DrawerLineArt({
               </View>
             ) : null}
             {listOn && [
-              { key: "chats", title: "", list: sessions },
-              { key: "cron", title: "Кроны", list: cronSessions },
+              { key: "chats", title: "", list: shownSessions },
+              { key: "cron", title: "Кроны", list: shownCron },
             ].map((section) => (
               <View key={section.key}>
                 {!!section.title && !!section.list.length && (
@@ -512,7 +516,7 @@ export function DrawerLineArt({
             paddingTop: insets.top + 18,
             // при поднятой клавиатуре низ панели уходит вверх вместе с ней
             paddingBottom: kb > 0 ? kb + 8 : insets.bottom + 12,
-          }, slideStyle]}
+          }]}
         >
             {/* Главное действие — белая капсула: стоит на месте, не уезжает
                 при прокрутке списка, поэтому затемнение под ней чистое. */}
@@ -560,7 +564,7 @@ export function DrawerLineArt({
           {/* Поиск живёт в собственном футере: раньше кружок лежал поверх
               списка, и тап по нему попадал в сессию под ним. */}
           <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: 4 }}>
-            <SearchFab key={visible ? "open" : "closed"} inline boxW={W - 12} value={search} onChange={onSearchChange} />
+            <SearchFab key={visible ? "open" : "closed"} inline boxW={W - 12} value={q} onChange={setQ} />
           </View>
         </Reanimated.View>
     </View>

@@ -246,7 +246,6 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // окна сессий в оболочке — само меню живёт здесь, в ChatScreen.
   // Шторка — только телефон. На планшете её роль играет окно сессий в оболочке.
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [search, setSearch] = useState("");
   // Размеры окна нужны уже на этапе объявления анимаций (иначе worklet
   // захватывает переменную до её инициализации и получает undefined).
   const { width: screenW, height: screenH } = useWindowDimensions();
@@ -259,6 +258,12 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const drawerProg = useSharedValue(0);
   const drawerStyle = useAnimatedStyle(() => ({
   transform: [{ translateX: (drawerW || 0) * drawerProg.value }],
+}));
+// При открытой панели окно чата чуть укорачивается по высоте и превращается
+// в карточку: сверху и снизу остаётся полоска панели.
+const winBoxStyle = useAnimatedStyle(() => ({
+  marginTop: tablet ? 0 : 8 * drawerProg.value,
+  marginBottom: tablet ? 0 : 8 * drawerProg.value,
 }));
 // под окном — поверхность панели: сквозь скруглённые углы видно серый, а не чёрный
 const rootStyle = useAnimatedStyle(() => ({
@@ -284,7 +289,6 @@ const cornerStyle = useAnimatedStyle(() => ({
   // Можно ли начинать жест от этой точки: панель закрыта — только от левой
   // кромки (иначе перехватывали горизонтальную прокрутку таблиц и кода),
   // панель открыта — по всей видимой полоске окна.
-  const edgeOk = useSharedValue(false);
   const touchX = useSharedValue(0);
   const touchY = useSharedValue(0);
   // runOnJS принимает только функцию, объявленную на JS-потоке: инлайн-стрелка
@@ -297,26 +301,24 @@ const cornerStyle = useAnimatedStyle(() => ({
     () =>
       Gesture.Pan()
         .enabled(!tablet)
-        // Сами решаем, начинать ли жест: activeOffsetX включал его по любому
-        // горизонтальному движению, и таблицы/код в сообщениях не листались.
+        // Как раньше — свайпом в любом месте чата, но включаем жест только на
+        // уверенном горизонтальном движении: иначе он срабатывал от дрожания
+        // пальца и отбирал горизонтальную прокрутку у таблиц и блока кода.
         .manualActivation(true)
-        .onTouchesDown((e, m) => {
+        .onTouchesDown((e) => {
           const t = e.allTouches[0];
           if (!t) return;
           touchX.value = t.x;
           touchY.value = t.y;
-          edgeOk.value = drawerProg.value > 0.02 ? t.x < 96 : t.x < 34;
-          // не у кромки — сразу уступаем касание: иначе жест висит в ожидании
-          if (!edgeOk.value) m.fail();
         })
         .onTouchesMove((e, m) => {
-          if (!edgeOk.value) { m.fail(); return; }
           const t = e.allTouches[0];
           if (!t) return;
           const dx = t.x - touchX.value;
           const dy = t.y - touchY.value;
-          if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) m.activate();
-          else if (Math.abs(dy) > 16) m.fail();
+          if (Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.6) m.activate();
+          // вертикаль отдаём списку: наш жест просто остаётся в ожидании
+          else if (Math.abs(dy) > 40) m.fail();
         })
         .onStart(() => {
           drawerStart.value = drawerProg.value;
@@ -2429,13 +2431,11 @@ const cornerStyle = useAnimatedStyle(() => ({
   // пересобирался на каждый рендер, в том числе на каждый токен стрима.
   const sessionList = useMemo(
     () =>
-      [...state.sessions]
-        .sort((a, b) => {
-          if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
-          return b.updatedAt - a.updatedAt;
-        })
-        .filter((x) => !search.trim() || x.name.toLowerCase().includes(search.trim().toLowerCase())),
-    [state.sessions, search],
+      [...state.sessions].sort((a, b) => {
+        if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
+        return b.updatedAt - a.updatedAt;
+      }),
+    [state.sessions],
   );
   const chatSessions = useMemo(() => sessionList.filter((x) => !x.cron), [sessionList]);
   const cronSessions = useMemo(() => sessionList.filter((x) => !!x.cron), [sessionList]);
@@ -2454,6 +2454,7 @@ const cornerStyle = useAnimatedStyle(() => ({
           },
           colStyle,
           drawerStyle,
+          winBoxStyle,
         ]}
       >
 
@@ -3451,8 +3452,6 @@ const cornerStyle = useAnimatedStyle(() => ({
           }}
           activeId={active?.id ?? null}
           onSelectSession={openDrawerSession}
-          search={search}
-          onSearchChange={setSearch}
           onRename={renameSessionById}
           onDelete={deleteSessionById}
         />
