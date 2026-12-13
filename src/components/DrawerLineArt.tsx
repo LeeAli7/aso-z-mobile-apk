@@ -498,7 +498,7 @@ export function DrawerLineArt({
       style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 4 }}
     >
         <Reanimated.View
-          pointerEvents={visible ? "auto" : "none"}
+          pointerEvents="auto"
           style={[{
             position: "absolute",
             top: 0,
@@ -560,7 +560,7 @@ export function DrawerLineArt({
           {/* Поиск живёт в собственном футере: раньше кружок лежал поверх
               списка, и тап по нему попадал в сессию под ним. */}
           <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: 4 }}>
-            <SearchFab inline boxW={W - 12} value={search} onChange={onSearchChange} />
+            <SearchFab key={visible ? "open" : "closed"} inline boxW={W - 12} value={search} onChange={onSearchChange} />
           </View>
         </Reanimated.View>
     </View>

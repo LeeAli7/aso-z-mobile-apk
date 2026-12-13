@@ -27,7 +27,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import { commit as hapticCommit, tap as hapticTap } from "../core/haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import Reanimated, { FadeIn, FadeOut, LinearTransition, interpolateColor, runOnJS, useSharedValue, useAnimatedStyle, withTiming, Easing as REasing } from "react-native-reanimated";
+import Reanimated, { cancelAnimation, FadeIn, FadeOut, LinearTransition, interpolateColor, runOnJS, useSharedValue, useAnimatedStyle, withTiming, Easing as REasing } from "react-native-reanimated";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
@@ -268,27 +268,55 @@ const rootStyle = useAnimatedStyle(() => ({
 // давал серые клинья в правом краю. Здесь — чистые дуги у шва.
 const CORNER = 26;
 const cornerStyle = useAnimatedStyle(() => ({
-  opacity: tablet ? 0 : drawerProg.value,
+  // дуга непрозрачна на любом промежуточном прогрессе: полупрозрачный клин
+  // во время свайпа читался как серый треугольник на углу
+  opacity: tablet || drawerProg.value <= 0.001 ? 0 : 1,
   transform: [{ translateX: (drawerW || 0) * drawerProg.value }],
 }));
   // Панель открывается и закрывается свайпом влево-вправо по экрану:
   // палец тянет окно, отпускание доводит до конца или возвращает назад.
   const drawerStart = useSharedValue(0);
-  // куда едем по итогу жеста: onFinalize возвращает сюда, а не «в прошлое» —
-  // из-за расхождения этих целей окно и отпрыгивало назад
+  // «открыто» по факту состояния: сюда жест возвращается, если его сорвали
+  const openS = useSharedValue(0);
+  // куда едем по итогу жеста
   const targetS = useSharedValue(0);
+  // Можно ли начинать жест от этой точки: панель закрыта — только от левой
+  // кромки (иначе перехватывали горизонтальную прокрутку таблиц и кода),
+  // панель открыта — по всей видимой полоске окна.
+  const edgeOk = useSharedValue(false);
+  const touchX = useSharedValue(0);
+  const touchY = useSharedValue(0);
   // runOnJS принимает только функцию, объявленную на JS-потоке: инлайн-стрелка
   // падала с "Locally defined function passed to scheduleOnRN".
   const settleDrawer = useCallback((v: boolean) => {
     console.log("[drawer] свайп:", v ? "открыть" : "закрыть");
     setDrawerOpen(v);
   }, []);
-  const drawerPan = useMemo(
+  const buildDrawerPan = useCallback(
     () =>
       Gesture.Pan()
         .enabled(!tablet)
-        .activeOffsetX([-18, 18])
-        .failOffsetY([-28, 28])
+        // Сами решаем, начинать ли жест: activeOffsetX включал его по любому
+        // горизонтальному движению, и таблицы/код в сообщениях не листались.
+        .manualActivation(true)
+        .onTouchesDown((e, m) => {
+          const t = e.allTouches[0];
+          if (!t) return;
+          touchX.value = t.x;
+          touchY.value = t.y;
+          edgeOk.value = drawerProg.value > 0.02 ? t.x < 96 : t.x < 34;
+          // не у кромки — сразу уступаем касание: иначе жест висит в ожидании
+          if (!edgeOk.value) m.fail();
+        })
+        .onTouchesMove((e, m) => {
+          if (!edgeOk.value) { m.fail(); return; }
+          const t = e.allTouches[0];
+          if (!t) return;
+          const dx = t.x - touchX.value;
+          const dy = t.y - touchY.value;
+          if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) m.activate();
+          else if (Math.abs(dy) > 16) m.fail();
+        })
         .onStart(() => {
           drawerStart.value = drawerProg.value;
         })
@@ -296,26 +324,46 @@ const cornerStyle = useAnimatedStyle(() => ({
           const v = drawerStart.value + e.translationX / (drawerW || 1);
           drawerProg.value = Math.min(1, Math.max(0, v));
         })
-        .onEnd((e) => {
+        .onEnd((e, success) => {
+          // onEnd приходит и с success=false (отмена, перехват, второй палец).
+          // Раньше отмена всё равно коммитила новое состояние и дёргала анимацию.
+          if (!success) {
+            drawerProg.value = withTiming(openS.value, {
+              duration: 220,
+              easing: REasing.out(REasing.cubic),
+            });
+            return;
+          }
           const want = e.velocityX > 420 ? true : e.velocityX < -420 ? false : drawerProg.value > 0.45;
           targetS.value = want ? 1 : 0;
+          openS.value = targetS.value;
           drawerProg.value = withTiming(targetS.value, {
             duration: 280,
             easing: REasing.bezier(0.22, 0.68, 0.2, 1),
           });
           runOnJS(settleDrawer)(want);
-        })
-        .onFinalize((_e, ok) => {
-          // сорванный жест — доводим до той же цели, что выбрал onEnd
-          if (!ok) {
-            drawerProg.value = withTiming(targetS.value, {
-              duration: 220,
-              easing: REasing.out(REasing.cubic),
-            });
-          }
         }),
     [tablet, drawerW, settleDrawer],
   );
+  const drawerPan = useMemo(() => buildDrawerPan(), [buildDrawerPan]);
+  // Полоска открытого окна — это ручка панели, а не чат: иначе тап по ней
+  // попадал в кнопку «прикрепить» уехавшего окна. Свой жест: тап закрывает,
+  // свайп тянет панель.
+  const stripPan = useMemo(() => buildDrawerPan(), [buildDrawerPan]);
+  const stripTap = useMemo(
+    () =>
+      Gesture.Tap()
+        .maxDistance(8)
+        .onEnd((_e, ok) => {
+          if (ok) runOnJS(settleDrawer)(false);
+        }),
+    [settleDrawer],
+  );
+  const stripGesture = useMemo(() => Gesture.Race(stripTap, stripPan), [stripTap, stripPan]);
+  const drawerStripStyle = useAnimatedStyle(() => ({
+    left: (drawerW || 0) * drawerProg.value,
+    opacity: drawerProg.value > 0.001 ? 1 : 0,
+  }));
 
   const [sessionMenuTarget, setSessionMenuTarget] = useState<Session | null>(null);
   // точка нажатия (pageX/pageY) — мини-меню сессии выезжает РЯДОМ С ПАЛЬЦЕМ,
@@ -443,7 +491,18 @@ const cornerStyle = useAnimatedStyle(() => ({
 
   useEffect(() => {
     drawerOpenRef.current = drawerOpen;
+    // На планшете телефонной панели нет: состояние сбрасываем без анимации,
+    // иначе после поворота экрана панель открывалась сама собой.
+    if (tablet && drawerOpen) {
+      cancelAnimation(drawerProg);
+      drawerProg.value = 0;
+      openS.value = 0;
+      targetS.value = 0;
+      setDrawerOpen(false);
+      return;
+    }
     const dest = drawerOpen && !tablet ? 1 : 0;
+    openS.value = dest;
     if (drawerOpen) setKbH(0);
     // Жест и бургер сами запускают анимацию и выставляют targetS.
     // Раньше эффект тут же перебивал её своим withTiming 300 мс —
@@ -2410,7 +2469,7 @@ const cornerStyle = useAnimatedStyle(() => ({
                 setDrawerOpen(true);
                 targetS.value = 1;
                 drawerProg.value = withTiming(1, {
-                  duration: 300,
+                  duration: 280,
                   easing: REasing.bezier(0.22, 0.68, 0.2, 1),
                 });
               }}
@@ -3324,6 +3383,16 @@ const cornerStyle = useAnimatedStyle(() => ({
       </Reanimated.View>
       </GestureDetector>
 
+      {/* Полоска окна при открытой панели — это ручка панели, а не чат:
+          тап закрывает, свайп тянет. Иначе тап по ней жал «прикрепить». */}
+      {tablet ? null : (
+        <GestureDetector gesture={stripGesture}>
+          <Reanimated.View
+            pointerEvents={drawerOpen ? "auto" : "none"}
+            style={[{ position: "absolute", top: 0, bottom: 0, right: 0, zIndex: 12 }, drawerStripStyle]}
+          />
+        </GestureDetector>
+      )}
       {/* Углы окна чата: дуги цвета панели лежат поверх окна у шва.
           Так окно выглядит скруглённой карточкой, а панель — под ним. */}
       {tablet ? null : (
