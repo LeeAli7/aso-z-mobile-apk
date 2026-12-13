@@ -2,7 +2,7 @@
  * Aso-z 2.0 — навигация по Kimi (4 вкладки: Чат / Поиск / Агент / Мои).
  * Всё в стиле Kimi: тёмный #0D0D0D, капсулы, Geist Mono, без эмодзи.
  */
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform, PermissionsAndroid, Pressable, Text, View, useWindowDimensions } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
@@ -120,7 +120,11 @@ function RootNav() {
   // Окно сессий — принадлежность именно чатов. Ушли в настройки — оно
   // закрывается, и открыть его там нечем: ручки на других экранах нет.
   const chatsRoute = route === "Main";
-  useEffect(() => {
+  // Позицию ставим ДО отрисовки раздела (layout-эффект, не обычный): белая
+  // кнопка монтируется сразу в шапке окна сессий. С обычным эффектом первый
+  // кадр рисовался в закрытой позиции — кружком в рельсе, — и кнопка
+  // «дёргалась» вправо на глазах.
+  useLayoutEffect(() => {
     if (!L.tablet) return;
     // вне чатов окно прячем, но выбор пользователя не теряем
     const want = chatsRoute ? prefOpen.current : false;
@@ -129,6 +133,19 @@ function RootNav() {
     p.value = want ? 1 : 0;
     setOpen(want);
   }, [chatsRoute, L.tablet]);
+
+  // То же самое, но ещё раньше — в момент смены экрана: к моменту отрисовки
+  // нового раздела общая переменная уже в нужном положении. Порядок важен:
+  // сначала позиция, потом route.
+  const syncRoute = useCallback(() => {
+    const next = navRef.getCurrentRoute()?.name ?? "Main";
+    if (L.tablet) {
+      const want = next === "Main" ? prefOpen.current : false;
+      p.value = want ? 1 : 0;
+      setOpen(want);
+    }
+    setRoute(next);
+  }, [L.tablet]);
 
   // Жест создаётся один раз: при каждом ре-рендере (а он бывает на каждой
   // смене экрана) новый Gesture.Pan рвал бы уже начатый drag.
@@ -232,7 +249,7 @@ function RootNav() {
       <NavigationContainer
         theme={navTheme}
         ref={navRef}
-        onStateChange={() => setRoute(navRef.getCurrentRoute()?.name ?? "Main")}
+        onStateChange={syncRoute}
       >
         {stack}
       </NavigationContainer>
@@ -243,7 +260,7 @@ function RootNav() {
     <NavigationContainer
       theme={navTheme}
       ref={navRef}
-      onStateChange={() => setRoute(navRef.getCurrentRoute()?.name ?? "Main")}
+      onStateChange={syncRoute}
     >
       {/* Задник планшета — серая поверхность, как под окном чата на телефоне:
           окна-карточки читаются на ней, а не сливаются с чёрным фоном. */}
@@ -296,9 +313,7 @@ function RootNav() {
                 style={{
                   flex: 1,
                   borderRadius: 22,
-                  // как шторка на телефоне: сессии лежат на серой панели,
-                  // а не на чёрном — иначе левый край выглядит провалом
-                  backgroundColor: theme.surface,
+                  backgroundColor: theme.bg,
                   borderWidth: 1,
                   borderColor: theme.border,
                   overflow: "hidden",
