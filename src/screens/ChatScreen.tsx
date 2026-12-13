@@ -274,9 +274,6 @@ const cornerStyle = useAnimatedStyle(() => ({
   // Панель открывается и закрывается свайпом влево-вправо по экрану:
   // палец тянет окно, отпускание доводит до конца или возвращает назад.
   const drawerStart = useSharedValue(0);
-  // «открыто» в общем значении: по нему жест возвращает панель на место,
-  // если свайп сорвался (список перехватил касание) — иначе окно застревало.
-  const openS = useSharedValue(0);
   // куда едем по итогу жеста: onFinalize возвращает сюда, а не «в прошлое» —
   // из-за расхождения этих целей окно и отпрыгивало назад
   const targetS = useSharedValue(0);
@@ -446,11 +443,16 @@ const cornerStyle = useAnimatedStyle(() => ({
 
   useEffect(() => {
     drawerOpenRef.current = drawerOpen;
-    openS.value = drawerOpen && !tablet ? 1 : 0;
-    targetS.value = openS.value;
+    const dest = drawerOpen && !tablet ? 1 : 0;
     if (drawerOpen) setKbH(0);
-    drawerProg.value = withTiming(drawerOpen && !tablet ? 1 : 0, {
-      duration: 300,
+    // Жест и бургер сами запускают анимацию и выставляют targetS.
+    // Раньше эффект тут же перебивал её своим withTiming 300 мс —
+    // одна анимация обрывала другую на середине, отсюда рывок.
+    // Анимируем только если цель пришла из состояния, а не из жеста.
+    if (targetS.value === dest) return;
+    targetS.value = dest;
+    drawerProg.value = withTiming(dest, {
+      duration: 280,
       easing: REasing.bezier(0.22, 0.68, 0.2, 1),
     });
   }, [drawerOpen, tablet]);
