@@ -176,7 +176,15 @@ function reducer(state: State, action: Action): State {
     case "SET_DEVICE":
       return { ...state, deviceId: action.deviceId };
     case "SET_SESSIONS":
-      return { ...state, sessions: action.sessions };
+      // Импорт кладёт сырой JSON: чиним форму, иначе .messages.length
+      // и списки падают на первой же сессии без массива сообщений.
+      return {
+        ...state,
+        sessions: action.sessions.map((s) => ({
+          ...s,
+          messages: Array.isArray(s.messages) ? s.messages : [],
+        })),
+      };
     case "ADD_SESSION":
       return {
         ...state,
@@ -471,13 +479,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // «новая сессия уже открыта» — это и та, что в списке, а не только текущая.
   const newChatIfIdle = useCallback((): string => {
     const st = stateRef.current;
-    const idle = (x: Session) => !x.cron && !x.titleEdited && x.messages.length === 0;
+    // messages может не быть вовсе: импорт сессий кладёт в стор сырой JSON.
+    // Без ?. первая же кнопка «Новый чат» роняла приложение.
+    const idle = (x: Session) =>
+      !x.cron && !x.titleEdited && !x.projectId && (x.messages?.length ?? 0) === 0;
     const cur = st.sessions.find((x) => x.id === st.activeSessionId);
     if (cur && idle(cur)) return cur.id;
     const spare = [...st.sessions].filter(idle).sort((a, b) => b.createdAt - a.createdAt)[0];
-    if (spare) return spare.id;
+    if (spare) {
+      // Подняли найденную пустую наверх списка — иначе она висела бы внизу.
+      dispatch({ type: "UPDATE_SESSION", sessionId: spare.id, patch: { updatedAt: Date.now() } });
+      return spare.id;
+    }
     return newSession();
-  }, [newSession]);
+  }, [dispatch, newSession]);
 
   const setDefaultModel = useCallback(
     (modelId: string | null) => dispatch({ type: "SET_DEFAULT_MODEL", modelId }),
