@@ -264,17 +264,22 @@ const scrimStyle = useAnimatedStyle(() => ({ opacity: tablet ? 0 : drawerProg.va
 const rootStyle = useAnimatedStyle(() => ({
   backgroundColor: tablet
     ? "transparent"
-    : interpolateColor(drawerProg.value, [0, 1], [theme.bg, theme.surface]),
+    // под окном — чуть светлее чёрного, но не поверхность панели:
+    // скруглённый угол читается, а «серых клиньев» не бывает
+    : interpolateColor(drawerProg.value, [0, 1], [theme.bg, "#17161b"]),
 }));
   // Панель открывается и закрывается свайпом влево-вправо по экрану:
   // палец тянет окно, отпускание доводит до конца или возвращает назад.
   const drawerStart = useSharedValue(0);
+  // «открыто» в общем значении: по нему жест возвращает панель на место,
+  // если свайп сорвался (список перехватил касание) — иначе окно застревало.
+  const openS = useSharedValue(0);
   const drawerPan = useMemo(
     () =>
       Gesture.Pan()
         .enabled(!tablet)
         .activeOffsetX([-18, 18])
-        .failOffsetY([-16, 16])
+        .failOffsetY([-28, 28])
         .onStart(() => {
           drawerStart.value = drawerProg.value;
         })
@@ -288,7 +293,19 @@ const rootStyle = useAnimatedStyle(() => ({
             duration: 280,
             easing: REasing.bezier(0.22, 0.68, 0.2, 1),
           });
-          runOnJS(setDrawerOpen)(want);
+          runOnJS((v: boolean) => {
+            console.log("[drawer] свайп:", v ? "открыть" : "закрыть");
+            setDrawerOpen(v);
+          })(want);
+        })
+        .onFinalize((_e, ok) => {
+          // сорванный жест — возвращаемся туда, где были, без «дёрганья»
+          if (!ok) {
+            drawerProg.value = withTiming(openS.value, {
+              duration: 220,
+              easing: REasing.out(REasing.cubic),
+            });
+          }
         }),
     [tablet, drawerW],
   );
@@ -419,6 +436,7 @@ const rootStyle = useAnimatedStyle(() => ({
 
   useEffect(() => {
     drawerOpenRef.current = drawerOpen;
+    openS.value = drawerOpen && !tablet ? 1 : 0;
     if (drawerOpen) setKbH(0);
     drawerProg.value = withTiming(drawerOpen && !tablet ? 1 : 0, {
       duration: 300,
@@ -2343,13 +2361,15 @@ const rootStyle = useAnimatedStyle(() => ({
             alignSelf: tablet ? "center" : "flex-start",
             zIndex: 10,
             backgroundColor: tablet ? "transparent" : theme.bg,
-            borderRadius: tablet ? 0 : 26,
-            overflow: "hidden",
           },
           colStyle,
           drawerStyle,
         ]}
       >
+      {/* Скругление — на ВНУТРЕННЕМ слое. Android обрезает по рамке без
+          учёта transform, поэтому радиус на сдвигаемом виде оставлял
+          серые клинья у шва. Вложенный вид не сдвигается — рамка на месте. */}
+      <View style={{ flex: 1, borderRadius: tablet ? 0 : 26, overflow: "hidden" }}>
       {/* Плавное затемнение вдоль кромки панели: плотный край у шва,
           к экрану — в ноль. Никаких полос, только тень. */}
       {tablet ? null : (
@@ -3300,6 +3320,7 @@ const rootStyle = useAnimatedStyle(() => ({
           </>
         )}
       </Sheet>
+      </View>
       </Reanimated.View>
 
       {/* Шторка телефона: перо, отделы, поиск и сессии — всё как было. */}
