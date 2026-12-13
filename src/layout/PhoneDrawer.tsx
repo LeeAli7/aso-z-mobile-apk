@@ -13,6 +13,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { Path as SvgPath, Svg } from "react-native-svg";
 import Animated, {
   cancelAnimation,
   Easing as REasing,
@@ -32,6 +33,8 @@ const EASE = REasing.bezier(0.22, 0.68, 0.2, 1);
  *  поэтому полоса должна быть заметно шире неё, иначе от «кромки» остаётся
  *  20–44 dp, куда палец не попадает. */
 const edgeBand = (w: number) => Math.min(Math.round(w * 0.25), 96);
+/** Радиус окна — тот же, что у окна чата. */
+const CORNER = 26;
 /** Пустые списки — стабильные ссылки, иначе React.memo панели не срабатывает. */
 const EMPTY_MODELS: never[] = [];
 const EMPTY_SESSIONS: never[] = [];
@@ -52,6 +55,12 @@ export function PhoneDrawer({
   /** Полоса свайпа — число, а не вызов функции: внутри worklet-а нельзя
    *  вызывать обычную JS-функцию. */
   const band = edgeBand(width);
+
+  // Диагностика: видно, доходит ли до панели смена раздела и с какой полосой
+  // она живёт. Строки уйдут в лог Metro.
+  useEffect(() => {
+    console.log("[pd] раздел", chats ? "чаты (панель выкл)" : "не чаты (панель вкл)", "w", width, "band", band);
+  }, [chats, width, band]);
 
   const [open, setOpen] = useState(false);
   const openRef = useRef(false);
@@ -101,6 +110,7 @@ export function PhoneDrawer({
           if (!t) return;
           touchX.value = t.x;
           touchY.value = t.y;
+          console.log("[pd] down", Math.round(t.x), Math.round(t.y), "chats", chats, "band", band);
         })
         .onTouchesMove((e, m) => {
           const t = e.allTouches[0];
@@ -111,12 +121,21 @@ export function PhoneDrawer({
           const opened = prog.value > 0.98;
           // Закрытая панель открывается от левой полосы: иначе горизонтальный
           // свайп по слайдеру или таблице тянул бы панель.
-          if (closed && touchX.value > band) return m.fail();
+          if (closed && touchX.value > band) {
+            console.log("[pd] reject: старт вне полосы", Math.round(touchX.value), ">", band);
+            return m.fail();
+          }
           const dirOk = closed ? dx > 0 : opened ? dx < 0 : true;
-          if (Math.abs(dx) > 24 && Math.abs(dx) > Math.abs(dy) * 1.6 && dirOk) m.activate();
+          if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.6 && dirOk) {
+            console.log("[pd] activate", Math.round(dx), Math.round(dy));
+            m.activate();
+          }
           // Отказ только когда движение явно вертикальное: раньше жест умирал
           // от любого случайного сдвига вниз, и панель «не открывалась».
-          else if (Math.abs(dy) > 40 && Math.abs(dy) > Math.abs(dx)) m.fail();
+          else if (Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx)) {
+            console.log("[pd] reject: вертикальный", Math.round(dx), Math.round(dy));
+            m.fail();
+          }
         })
         .onStart((e) => {
           // translationX считается от точки касания, а жест включается на 26 px
@@ -148,6 +167,16 @@ export function PhoneDrawer({
     marginTop: 8 * prog.value,
     marginBottom: 8 * prog.value,
   }));
+  // Скругление окна: в чатах углы рисуются дугами цвета панели поверх окна
+  // (borderRadius на сдвинутом окне Android обрезает по несдвинутой рамке и
+  // даёт серые клинья). Здесь тот же приём — иначе разделы открывались с
+  // прямыми углами, хотя окно чата скруглено.
+  const cornerWinStyle = useAnimatedStyle(() => ({
+    opacity: prog.value <= 0.001 ? 0 : 1,
+    marginTop: 8 * prog.value,
+    marginBottom: 8 * prog.value,
+    transform: [{ translateX: drawerW * prog.value }],
+  }));
 
   const noop = useCallback(() => {}, []);
   const label = useCallback((k: any) => String(k), []);
@@ -176,6 +205,29 @@ export function PhoneDrawer({
         >
           {children}
         </Animated.View>
+
+        {chats ? null : (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              { position: "absolute", left: 0, top: 0, bottom: 0, width: CORNER, zIndex: 15 },
+              cornerWinStyle,
+            ]}
+          >
+            <Svg width={CORNER} height={CORNER} style={{ position: "absolute", top: 0, left: 0 }}>
+              <SvgPath
+                d={`M0 0 L0 ${CORNER} A${CORNER} ${CORNER} 0 0 1 ${CORNER} 0 Z`}
+                fill={theme.surface}
+              />
+            </Svg>
+            <Svg width={CORNER} height={CORNER} style={{ position: "absolute", bottom: 0, left: 0 }}>
+              <SvgPath
+                d={`M0 ${CORNER} L0 0 A${CORNER} ${CORNER} 0 0 0 ${CORNER} ${CORNER} Z`}
+                fill={theme.surface}
+              />
+            </Svg>
+          </Animated.View>
+        )}
 
         {chats ? null : (
           <DrawerLineArt

@@ -2311,9 +2311,13 @@ const cornerStyle = useAnimatedStyle(() => ({
 
   const openDrawerRoute = useCallback((route: string) => {
     console.log("[drawer] переход", route);
+    // Раздел меняется мгновенно — панель закрываем так же: иначе 280 мс окно
+    // ехало назад при уже пустой панели, и на её месте была серая пустота.
+    cancelAnimation(drawerProg);
+    drawerProg.value = 0;
     setDrawerOpen(false);
     navigation.navigate(route);
-  }, [navigation]);
+  }, [navigation, drawerProg]);
 
   const deleteSessionById = useCallback(
     (sid: string) => {
