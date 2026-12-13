@@ -249,7 +249,7 @@ function RootNav() {
   // Окна, рельса и живой край — только планшет.
   if (!L.tablet) {
     return (
-      <PhoneDrawer chats={route === "Main"} onNavigate={go}>
+      <PhoneDrawer chats={route === "Main"} current={route} onNavigate={go}>
         <NavigationContainer
           theme={navTheme}
           ref={navRef}

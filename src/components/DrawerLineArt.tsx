@@ -101,6 +101,7 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
   cronSessions = [],
   onSessionMenu,
   chats = true,
+  current,
 }: {
   /** ширина телефонной панели */
   width?: number;
@@ -128,6 +129,8 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
    * их место. Панель при этом та же — открывается свайпом от левого края.
    */
   chats?: boolean;
+  /** Открытый раздел: строку помечаем, чтобы было видно, где ты находишься. */
+  current?: string;
 }) {
   const insets = useSafeAreaInsets();
   // Высота нужна, чтобы клавиатура не вытолкнула весь список: в сплит-экране
@@ -170,13 +173,27 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
     >
       <AppIcon name={icon} color={active ? theme.text : theme.text} size={22} />
       <View style={{ flex: 1 }}>
-        <Text style={{ color: theme.text, fontSize: 17, fontWeight: "500", letterSpacing: -0.2 }}>{title}</Text>
+        <Text
+          style={{
+            color: theme.text,
+            fontSize: 17,
+            fontWeight: active ? "600" : "500",
+            letterSpacing: -0.2,
+          }}
+        >
+          {title}
+        </Text>
         {sub ? (
           <Text numberOfLines={1} style={{ color: theme.dim, fontSize: 11, marginTop: 2, fontFamily: fonts.mono }}>
             {sub}
           </Text>
         ) : null}
       </View>
+      {/* Точка у открытого раздела: без неё панель выглядела одинаково в
+          любом разделе, и было непонятно, где ты находишься. */}
+      {active ? (
+        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: theme.text, opacity: 0.55 }} />
+      ) : null}
     </Pressable>
   );
 
@@ -225,9 +242,9 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
             {/* Строка «Чаты» есть всегда — и внутри чатов тоже: иначе из
                 чата навигации по разделам из панели не было, а в разделах
                 не было возврата в чаты. */}
-            {row("chat", "Чаты", () => onNavigate("Main"))}
+            {row("chat", "Чаты", () => onNavigate("Main"), current === "Main")}
 
-            {DEPTS.map((d) => row(d.icon, d.title, () => onNavigate(d.route)))}
+            {DEPTS.map((d) => row(d.icon, d.title, () => onNavigate(d.route), current === d.route))}
 
             {!chats ? null : (<>
             {/* Модель — вторичная строка, без отдельной иконки отдела. */}

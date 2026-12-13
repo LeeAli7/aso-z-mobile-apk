@@ -3617,6 +3617,7 @@ const cornerStyle = useAnimatedStyle(() => ({
           theme={theme}
           t={t}
           models={allModels}
+          current="Main"
           currentModelName={model?.modelName}
           modelName={modelName}
           onSelectModel={drawerSelectModel}

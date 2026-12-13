@@ -41,11 +41,14 @@ const EMPTY_SESSIONS: never[] = [];
 
 export function PhoneDrawer({
   chats,
+  current,
   onNavigate,
   children,
 }: {
   /** Открыт раздел «Чаты» — там панелью управляет ChatScreen. */
   chats: boolean;
+  /** Открытый раздел: панель помечает его строку. */
+  current?: string;
   onNavigate: (route: string) => void;
   children: React.ReactNode;
 }) {
@@ -253,6 +256,7 @@ export function PhoneDrawer({
             sessions={EMPTY_SESSIONS}
             onSelectSession={noop}
             chats={false}
+            current={current}
           />
         )}
       </View>
