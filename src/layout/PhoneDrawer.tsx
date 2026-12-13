@@ -14,6 +14,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { BackHandler, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
+  cancelAnimation,
   Easing as REasing,
   runOnJS,
   useAnimatedStyle,
@@ -26,8 +27,12 @@ import { useApp } from "../store/AppStore";
 
 const OPEN_MS = 280;
 const EASE = REasing.bezier(0.22, 0.68, 0.2, 1);
-/** Кромка, с которой начинается свайп открытия. */
-const EDGE = 26;
+/** Кромка, с которой начинается свайп открытия. Шире системной зоны «назад»
+ *  (около 20 dp), иначе на жестовой навигации свайп забирает система. */
+const EDGE = 44;
+/** Пустые списки — стабильные ссылки, иначе React.memo панели не срабатывает. */
+const EMPTY_MODELS: never[] = [];
+const EMPTY_SESSIONS: never[] = [];
 
 export function PhoneDrawer({
   chats,
@@ -55,22 +60,20 @@ export function PhoneDrawer({
     setOpen(v);
   }, []);
 
-  const show = useCallback(() => {
-    if (openRef.current) return;
-    settle(true);
-    prog.value = withTiming(1, { duration: OPEN_MS, easing: EASE });
-  }, [prog, settle]);
-
   const hide = useCallback(() => {
     if (!openRef.current) return;
     settle(false);
     prog.value = withTiming(0, { duration: OPEN_MS, easing: EASE });
   }, [prog, settle]);
 
-  // Ушли в другой раздел — панель больше не нужна.
+  // Ушли в Чаты — панели там нет. Догоняющую анимацию не играем: окно
+  // встаёт на место в том же кадре, иначе оно 280 мс едет уже без панели.
   useEffect(() => {
-    if (chats) hide();
-  }, [chats, hide]);
+    if (!chats || !openRef.current) return;
+    cancelAnimation(prog);
+    prog.value = 0;
+    settle(false);
+  }, [chats, prog, settle]);
 
   // Системная «назад» закрывает панель, а не приложение.
   useEffect(() => {
@@ -139,12 +142,24 @@ export function PhoneDrawer({
     marginBottom: 8 * prog.value,
   }));
 
+  const noop = useCallback(() => {}, []);
+  const label = useCallback((k: any) => String(k), []);
+  const navTo = useCallback(
+    (r: string) => {
+      hide();
+      onNavigate(r);
+    },
+    [hide, onNavigate],
+  );
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.surface }}>
       <GestureDetector gesture={pan}>
         <Animated.View
           style={[
-            { flex: 1, backgroundColor: theme.bg, overflow: "hidden" },
+            // Панель — задний план, окно едет ПОВЕРХ неё. Без zIndex окно
+            // рисовалось под панелью, и левая полоса была закрыта всегда.
+            { flex: 1, backgroundColor: theme.bg, overflow: "hidden", zIndex: 10 },
             winStyle,
           ]}
         >
@@ -157,17 +172,14 @@ export function PhoneDrawer({
           width={drawerW}
           visible={open}
           theme={theme}
-          t={(k: any) => String(k)}
-          models={[]}
+          t={label}
+          models={EMPTY_MODELS}
           modelName=""
-          onSelectModel={() => {}}
-          onNewChat={() => {}}
-          onNavigate={(r: string) => {
-            hide();
-            onNavigate(r);
-          }}
-          sessions={[]}
-          onSelectSession={() => {}}
+          onSelectModel={noop}
+          onNewChat={noop}
+          onNavigate={navTo}
+          sessions={EMPTY_SESSIONS}
+          onSelectSession={noop}
           chats={false}
         />
       )}

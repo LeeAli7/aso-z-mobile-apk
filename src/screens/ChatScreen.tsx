@@ -634,15 +634,6 @@ const cornerStyle = useAnimatedStyle(() => ({
     ],
   }));
 
-  // Кэш габаритов кнопки: measureInWindow — это round-trip в нативный слой,
-  // из-за него окно открывалось на кадр-два позже касания. Меряем на layout.
-  const pillBoxRef = useRef({ x: 0, y: 0, w: 118, h: 40 });
-  const measurePill = useCallback(() => {
-    pillRef.current?.measureInWindow((x, y, w, h) => {
-      if (!w || !h) return;
-      pillBoxRef.current = { x, y, w, h };
-    });
-  }, []);
   // Поповеры живут в системе координат колонки, а measureInWindow отдаёт
   // экранные. На планшете колонка центрируется в окне и едет вместе с
   // сессиями — без поправки окно выбора модели открывалось «фиг знает
@@ -660,11 +651,25 @@ const cornerStyle = useAnimatedStyle(() => ({
     },
     [winP, drawerW, drawerProg, L],
   );
+
+  // Кэш габаритов кнопки: measureInWindow — это round-trip в нативный слой,
+  // из-за него окно открывалось на кадр-два позже касания. Меряем на layout.
+  // В кэш кладём СРАЗУ координаты колонки: пересчёт в момент открытия брал
+  // бы текущее положение панели, а замер мог случиться, когда панель была
+  // сдвинута (например, модель переключили из панели) — якорь уезжал на
+  // ширину панели, и окно выезжало от края экрана.
+  const pillBoxRef = useRef({ x: 0, y: 0, w: 118, h: 40 });
+  const measurePill = useCallback(() => {
+    pillRef.current?.measureInWindow((x, y, w, h) => {
+      if (!w || !h) return;
+      pillBoxRef.current = toColSpace({ x, y, w, h });
+    });
+  }, [toColSpace]);
   const openPicker = useCallback(() => {
     // открываем в тот же кадр, геометрия уже известна
-    setPillBox(toColSpace(pillBoxRef.current));
+    setPillBox(pillBoxRef.current);
     setModelPickerOpen(true);
-  }, [toColSpace]);
+  }, []);
 
   // Кэш габаритов чипа — как у пилюли модели: measureInWindow давал
   // открытие на кадр-два позже касания, из-за этого окно «дёргалось».
@@ -672,9 +677,9 @@ const cornerStyle = useAnimatedStyle(() => ({
   const measureChip = useCallback(() => {
     chipRef.current?.measureInWindow((x, y, w, h) => {
       if (!w || !h) return;
-      chipBoxRef.current = { x, y, w, h };
+      chipBoxRef.current = toColSpace({ x, y, w, h });
     });
-  }, []);
+  }, [toColSpace]);
 
   const closeBg = useCallback(() => {
     bgProg.value = withTiming(0, { duration: 170, easing: REasing.bezier(0.4, 0, 0.6, 1) });
@@ -682,7 +687,7 @@ const cornerStyle = useAnimatedStyle(() => ({
   }, []);
 
   const openBg = useCallback(() => {
-    setChipBox(toColSpace(chipBoxRef.current));
+    setChipBox(chipBoxRef.current);
     bgProg.value = withTiming(1, { duration: 240, easing: REasing.bezier(0.16, 0.84, 0.24, 1) });
     setBgOpen(true);
     void (async () => {
