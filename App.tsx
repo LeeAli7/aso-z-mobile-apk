@@ -15,15 +15,13 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import { NavigationContainer, DefaultTheme, DarkTheme, createNavigationContainerRef } from "@react-navigation/native";
+import { NavigationContainer, DefaultTheme, DarkTheme, StackActions, createNavigationContainerRef } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon } from "./src/design-system/components/AppIcon";
 
 import { AppProvider, useApp } from "./src/store/AppStore";
 import { ChatScreen } from "./src/screens/ChatScreen";
-import { VibeScreen } from "./src/screens/VibeScreen";
-import { VibeProjectScreen } from "./src/screens/VibeProjectScreen";
 import { SettingsScreen } from "./src/screens/SettingsScreen";
 import { ProvidersScreen } from "./src/screens/ProvidersScreen";
 import { AgentScreen } from "./src/screens/AgentScreen";
@@ -43,6 +41,7 @@ import { SessionsWindow } from "./src/components/SessionsWindow";
 import { computeWindows } from "./src/layout/windows";
 import { WinProvider } from "./src/layout/winCtx";
 import { PhoneDrawer } from "./src/layout/PhoneDrawer";
+import { isRootRoute, rootOf } from "./src/nav/routes";
 
 /**
  * Проверка доступа к хранилищу при каждом запуске приложения (п.3).
@@ -120,7 +119,7 @@ function RootNav() {
 
   // Окно сессий — принадлежность именно чатов. Ушли в настройки — оно
   // закрывается, и открыть его там нечем: ручки на других экранах нет.
-  const chatsRoute = route === "Main";
+  const chatsRoute = rootOf(route) === "Main";
   // Позицию ставим ДО отрисовки раздела (layout-эффект, не обычный): белая
   // кнопка монтируется сразу в шапке окна сессий. С обычным эффектом первый
   // кадр рисовался в закрытой позиции — кружком в рельсе, — и кнопка
@@ -221,8 +220,6 @@ function RootNav() {
   const stack = useMemo(() => (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="Main" component={ChatScreen} />
-      <Stack.Screen name="Vibe" component={VibeScreen} />
-      <Stack.Screen name="VibeProject" component={VibeProjectScreen} />
       <Stack.Screen name="Settings" component={SettingsScreen} />
       <Stack.Screen name="Agents" component={AgentScreen} />
       <Stack.Screen name="AgentSettings" component={AgentSettingsScreen} />
@@ -235,8 +232,20 @@ function RootNav() {
     </Stack.Navigator>
   ), []);
 
+  /**
+   * Переход из панели. Глубина — два уровня: корень раздела и экран внутри
+   * него. Переход в другой корень сначала схлопывает стек до «Чаты», иначе
+   * «Настройки» поверх «Доски» давали третий уровень и «назад» возвращал не
+   * в раздел, а в чужой экран.
+   */
   const go = (r: string) => {
-    if (navRef.isReady()) navRef.navigate(r as never);
+    if (!navRef.isReady()) return;
+    const current = navRef.getCurrentRoute()?.name;
+    if (current === r) return;
+    if (isRootRoute(r) && r !== "Main" && navRef.canGoBack()) {
+      navRef.dispatch(StackActions.popToTop());
+    }
+    navRef.navigate(r as never);
   };
 
   const newChat = () => {
@@ -249,7 +258,7 @@ function RootNav() {
   // Окна, рельса и живой край — только планшет.
   if (!L.tablet) {
     return (
-      <PhoneDrawer chats={route === "Main"} current={route} onNavigate={go}>
+      <PhoneDrawer chats={chatsRoute} current={rootOf(route)} onNavigate={go}>
         <NavigationContainer
           theme={navTheme}
           ref={navRef}
@@ -270,7 +279,7 @@ function RootNav() {
       {/* Задник планшета — серая поверхность, как под окном чата на телефоне:
           окна-карточки читаются на ней, а не сливаются с чёрным фоном. */}
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.surface }}>
-        <Rail width={L.railW} current={route} onNavigate={go} onNewChat={newChat} lifted={open || !chatsRoute} />
+        <Rail width={L.railW} current={rootOf(route)} onNavigate={go} onNewChat={newChat} lifted={open || !chatsRoute} />
 
         {chatsRoute ? (
           // Статичная поза = поза при закрытом окне сессий только если окно

@@ -108,6 +108,14 @@ export function PhoneDrawer({
     if (chats) settle(false);
   }, [chats, prog, settle]);
 
+  // Экран сменился не из панели (кнопка внутри раздела, «назад») — панель
+  // закрываем: открытой она осталась бы висеть над новым экраном.
+  useEffect(() => {
+    if (openRef.current) hide();
+    // hide меняется вместе с прогом; слушаем именно раздел
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current]);
+
   // Системная «назад» закрывает панель, а не приложение.
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {

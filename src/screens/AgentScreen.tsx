@@ -16,7 +16,7 @@ import { useIsTablet } from "../layout/useIsTablet";
 const AGENTS: { icon: string; name: string; desc: string; tag: string | null; route: string }[] = [
   { icon: "groups", name: "Субагенты", desc: "Параллельные задачи: лимит и настройка", tag: "Настройка", route: "AgentSettings" },
   { icon: "chat", name: "Обычный чат", desc: "Агент с инструментами в главном чате", tag: "Открыть", route: "Main" },
-  { icon: "code", name: "Кодер", desc: "Пишет и правит код в проекте", tag: "Проекты", route: "Vibe" },
+  { icon: "code", name: "Кодер", desc: "Пишет и правит код в папке проекта", tag: "Хранилище", route: "Storage" },
   { icon: "terminal", name: "Терминал", desc: "Команды в нативном рантайме", tag: "Открыть", route: "Terminal" },
 ];
 

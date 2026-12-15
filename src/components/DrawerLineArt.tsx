@@ -2,8 +2,9 @@
  * Панель приложения (бургер) в стиле КРОВЬ.
  *
  * Сверху — единственное главное действие: белая капсула «Новый чат».
- * Ниже — отделы приложения: Проекты, Агенты, Терминал, Коннекторы,
- * Хранилище, Настройки. Дальше поиск и список сессий.
+ * Ниже — пять разделов: Чаты, Агенты, Коннекторы, Терминал, Хранилище.
+ * Шестерня настроек стоит отдельно, у нижней кромки панели и не уезжает
+ * вместе со списком. Дальше поиск и список сессий.
  *
  * Никакого стекла, свечений и полупрозрачных слоёв: чёрный фон,
  * белые иконки, серый вторичный текст.
@@ -13,6 +14,7 @@ import {
   Keyboard,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   useWindowDimensions,
@@ -53,15 +55,16 @@ function RowIn({ index, children }: { index: number; children: React.ReactNode }
 
 const ROW_H = 52;
 
-/** Отделы приложения — по одному значку на отдел, без повторов. */
+/** Пять разделов панели — без «Проектов» и без настроек: они больше не отделы. */
 const DEPTS: { key: string; title: string; icon: AppIconName; route: string }[] = [
-  { key: "projects", title: "Проекты", icon: "folder", route: "Vibe" },
   { key: "agents", title: "Агенты", icon: "account", route: "Agents" },
-  { key: "terminal", title: "Терминал", icon: "terminal", route: "Terminal" },
   { key: "connectors", title: "Коннекторы", icon: "link", route: "Connectors" },
+  { key: "terminal", title: "Терминал", icon: "terminal", route: "Terminal" },
   { key: "storage", title: "Хранилище", icon: "box", route: "Storage" },
-  { key: "settings", title: "Настройки", icon: "settings", route: "Settings" },
 ];
+
+/** Высота нижней полосы с шестернёй: поиск и список не заезжают под неё. */
+const FOOTER_H = 54;
 
 /**
  * Опорные точки затемнения — как в шапке чата: 64 стопа по smoothstep.
@@ -431,11 +434,50 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
               </Pressable>
             </View>
 
-            {/* Поиск так же лежит поверх списка снизу. */}
-            <View pointerEvents="box-none" style={{ position: "absolute", bottom: 0, left: 22, right: 22 }}>
+            {/* Поиск лежит поверх списка, над полосой настроек. */}
+            <View pointerEvents="box-none" style={{ position: "absolute", bottom: FOOTER_H + 4, left: 22, right: 22 }}>
               <SearchFab key={`s${searchSeq}`} inline boxW={W - 12} value={q} onChange={setQ} />
             </View>
             </>)}
+
+            {/* Шестерня — в потоке под списком: при прокрутке сессий настройки
+                остаются на месте, а при поднятой клавиатуре уезжают вместе с
+                панелью. На втором уровне (Доска, Провайдеры) подсвечен
+                корень — Настройки. */}
+            <View
+              style={{
+                height: FOOTER_H,
+                backgroundColor: theme.surface,
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: theme.border,
+                paddingHorizontal: 6,
+              }}
+            >
+              <Pressable
+                onPress={() => { Keyboard.dismiss(); onNavigate("Settings"); }}
+                accessibilityRole="button"
+                accessibilityLabel="Настройки"
+                style={({ pressed }) => ({
+                  flex: 1,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 16,
+                  paddingHorizontal: 16,
+                  borderRadius: 14,
+                  backgroundColor: current === "Settings"
+                    ? theme.name === "dark"
+                      ? "rgba(255,255,255,0.07)"
+                      : "rgba(0,0,0,0.055)"
+                    : "transparent",
+                  opacity: pressed ? 0.55 : 1,
+                })}
+              >
+                <AppIcon name="settings" color={theme.text} size={22} />
+                <Text style={{ color: theme.text, fontSize: 17, fontWeight: current === "Settings" ? "600" : "500", letterSpacing: -0.2 }}>
+                  Настройки
+                </Text>
+              </Pressable>
+            </View>
           </View>
         </Reanimated.View>
     </View>

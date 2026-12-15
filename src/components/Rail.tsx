@@ -14,10 +14,9 @@ import { useApp } from "../store/AppStore";
 
 const NAV = [
   { key: "chats", icon: "chat", route: "Main", label: "Чаты" },
-  { key: "projects", icon: "folder", route: "Vibe", label: "Проекты" },
   { key: "agents", icon: "account", route: "Agents", label: "Агенты" },
-  { key: "terminal", icon: "terminal", route: "Terminal", label: "Терминал" },
   { key: "connectors", icon: "link", route: "Connectors", label: "Коннекторы" },
+  { key: "terminal", icon: "terminal", route: "Terminal", label: "Терминал" },
   { key: "storage", icon: "box", route: "Storage", label: "Хранилище" },
 ] as const;
 
