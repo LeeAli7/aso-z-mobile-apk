@@ -37,9 +37,9 @@ export function AgentScreen({ navigation }: { navigation: any }) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 16, paddingBottom: 10, flexDirection: "row", alignItems: "center" }}>
-        {(!isTablet || dept !== null) && (
+        {dept !== null && (
           <Pressable
-            onPress={() => (isTablet ? setDept(null) : navigation.goBack())}
+            onPress={() => setDept(null)}
             hitSlop={10}
             style={{ marginRight: 10 }}
             accessibilityLabel={t("back")}

@@ -293,11 +293,26 @@ const cornerStyle = useAnimatedStyle(() => ({
   // панель открыта — по всей видимой полоске окна.
   const touchX = useSharedValue(0);
   const touchY = useSharedValue(0);
+  /** Жест уже активирован — markSwipe зовём один раз. */
+  const panAct = useSharedValue(0);
   // runOnJS принимает только функцию, объявленную на JS-потоке: инлайн-стрелка
   // падала с "Locally defined function passed to scheduleOnRN".
   const settleDrawer = useCallback((v: boolean) => {
     console.log("[drawer] свайп:", v ? "открыть" : "закрыть");
     setDrawerOpen(v);
+  }, []);
+  // Свайп по панели не должен превращаться в тап: палец, поехавший по названию
+  // сессии, отпускал его «внутри» строки, и она открывалась вместо закрытия
+  // панели. На время жеста строки не ловят тапы, а 280 мс после — тоже.
+  const [drawerFrozen, setDrawerFrozen] = useState(false);
+  const drawerSwipeAt = useRef(0);
+  const markSwipe = useCallback((on: boolean) => {
+    drawerSwipeAt.current = Date.now();
+    setDrawerFrozen(on);
+  }, []);
+  const tapOk = useCallback((fn: () => void) => {
+    if (Date.now() - drawerSwipeAt.current < 280) return;
+    fn();
   }, []);
   const buildDrawerPan = useCallback(
     () =>
@@ -324,7 +339,13 @@ const cornerStyle = useAnimatedStyle(() => ({
           const closed = drawerProg.value < 0.02;
           const open = drawerProg.value > 0.98;
           const dirOk = closed ? dx > 0 : open ? dx < 0 : true;
-          if (Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.6 && dirOk) m.activate();
+          if (Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.6 && dirOk) {
+            m.activate();
+            if (panAct.value === 0) {
+              panAct.value = 1;
+              runOnJS(markSwipe)(true);
+            }
+          }
           // вертикаль отдаём списку: наш жест просто остаётся в ожидании
           else if (Math.abs(dy) > 40) m.fail();
         })
@@ -338,6 +359,8 @@ const cornerStyle = useAnimatedStyle(() => ({
           drawerProg.value = Math.min(1, Math.max(0, v));
         })
         .onEnd((e, success) => {
+          panAct.value = 0;
+          runOnJS(markSwipe)(false);
           // onEnd приходит и с success=false (отмена, перехват, второй палец).
           // Раньше отмена всё равно коммитила новое состояние и дёргала анимацию.
           if (!success) {
@@ -356,7 +379,7 @@ const cornerStyle = useAnimatedStyle(() => ({
           });
           runOnJS(settleDrawer)(want);
         }),
-    [tablet, drawerW, settleDrawer],
+    [markSwipe, panAct, tablet, drawerW, settleDrawer],
   );
   const drawerPan = useMemo(() => buildDrawerPan(), [buildDrawerPan]);
   // Полоска открытого окна — это ручка панели, а не чат: иначе тап по ней
@@ -3620,15 +3643,16 @@ const cornerStyle = useAnimatedStyle(() => ({
           current="Main"
           currentModelName={model?.modelName}
           modelName={modelName}
-          onSelectModel={drawerSelectModel}
-          onNewChat={drawerNewChat}
-          onNavigate={openDrawerRoute}
+          onSelectModel={(m) => tapOk(() => drawerSelectModel(m))}
+          onNewChat={() => tapOk(drawerNewChat)}
+          onNavigate={(r) => tapOk(() => openDrawerRoute(r))}
           sessions={chatSessions}
           streaming={liveSessions}
           cronSessions={cronSessions}
-          onSessionMenu={drawerSessionMenu}
+          onSessionMenu={(s) => tapOk(() => drawerSessionMenu(s))}
           activeId={active?.id ?? null}
-          onSelectSession={openDrawerSession}
+          onSelectSession={(s) => tapOk(() => openDrawerSession(s))}
+          frozen={drawerFrozen}
         />
       )}
     </Reanimated.View>

@@ -61,6 +61,18 @@ export function PhoneDrawer({
 
   const [open, setOpen] = useState(false);
   const openRef = useRef(false);
+  // Свайп уже начался: строки панели на время жеста не ловят тапы. Иначе
+  // палец, поехавший по названию сессии или раздела, на отпускании открывал
+  // его вместо того, чтобы закрыть панель.
+  const [frozen, setFrozen] = useState(false);
+  const swipeAt = useRef(0);
+  const markSwipe = useCallback((on: boolean) => {
+    swipeAt.current = Date.now();
+    setFrozen(on);
+  }, []);
+  // Отпускание приходит чуть позже, чем снимается frozen: тап в эти 280 мс
+  // не должен считаться нажатием.
+  const justSwiped = useCallback(() => Date.now() - swipeAt.current < 280, []);
   const prog = useSharedValue(0);
   // Открыто ли окно — в shared value: обычный ref в worklet-е «запекается»
   // на момент создания жеста, и отмена жеста тянула окно в закрытое состояние
@@ -69,6 +81,8 @@ export function PhoneDrawer({
   const start = useSharedValue(0);
   const touchX = useSharedValue(0);
   const touchY = useSharedValue(0);
+  /** Жест уже активирован: markSwipe зовём один раз, а не каждый кадр. */
+  const actS = useSharedValue(0);
 
   const settle = useCallback(
     (v: boolean) => {
@@ -130,7 +144,13 @@ export function PhoneDrawer({
           if (closed && touchX.value > band) return;
           const dirOk = closed ? dx > 0 : opened ? dx < 0 : true;
           // 12 px и угол ±40°: жест не должен требовать снайперской точности.
-          if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2 && dirOk) m.activate();
+          if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2 && dirOk) {
+            m.activate();
+            if (actS.value === 0) {
+              actS.value = 1;
+              runOnJS(markSwipe)(true);
+            }
+          }
           // Отказ только когда движение явно вертикальное (прокрутка списка).
           else if (Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx)) m.fail();
         })
@@ -144,6 +164,10 @@ export function PhoneDrawer({
           prog.value = Math.min(1, Math.max(0, v));
         })
         .onEnd((e, success) => {
+          actS.value = 0;
+          // frozen снимается на том же кадре, а justSwiped() ещё 280 мс
+          // отбрасывает случайный тап на отпускании.
+          runOnJS(markSwipe)(false);
           if (!success) {
             prog.value = withTiming(openS.value ? 1 : 0, { duration: 220, easing: EASE });
             return;
@@ -155,7 +179,7 @@ export function PhoneDrawer({
           prog.value = withTiming(want ? 1 : 0, { duration: OPEN_MS, easing: EASE });
           runOnJS(settle)(want);
         }),
-    [band, chats, drawerW, openS, prog, settle, start, touchX, touchY],
+    [actS, band, chats, drawerW, markSwipe, openS, prog, settle, start, touchX, touchY],
   );
 
   // Окно уезжает вправо на ширину панели и на столько же теряет верх/низ —
@@ -181,6 +205,8 @@ export function PhoneDrawer({
   const label = useCallback((k: any) => String(k), []);
   const navTo = useCallback(
     (r: string) => {
+      // Палец только что тащил панель — отпускание над строкой не навигация.
+      if (justSwiped()) return;
       // Раздел под панелью уже другой: закрываем панель в том же кадре, а не
       // тянем окно назад 280 мс с пустой панелью на виду.
       cancelAnimation(prog);
@@ -188,7 +214,7 @@ export function PhoneDrawer({
       settle(false);
       onNavigate(r);
     },
-    [onNavigate, prog, settle],
+    [justSwiped, onNavigate, prog, settle],
   );
 
   return (
@@ -257,6 +283,7 @@ export function PhoneDrawer({
             onSelectSession={noop}
             chats={false}
             current={current}
+            frozen={frozen}
           />
         )}
       </View>

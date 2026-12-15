@@ -331,9 +331,9 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ flexDirection: "row", alignItems: "center", paddingTop: insets.top + 6, paddingHorizontal: 16, paddingBottom: 10 }}>
-        {(!isTablet || !!dept) && (
+        {!!dept && (
           <Pressable
-            onPress={() => (dept ? setDept(null) : navigation.goBack())}
+            onPress={() => setDept(null)}
             hitSlop={8}
             style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", marginLeft: -10 }}
             accessibilityLabel={t("back")}

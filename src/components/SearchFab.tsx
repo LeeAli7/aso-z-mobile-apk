@@ -2,8 +2,12 @@
  * SearchFab — белый кружок с лупой, который раскрывается в поле поиска.
  *
  * Один и тот же в окне сессий на планшете и в шторке на телефоне: тап —
- * кружок плавно тянется вправо в пилюлю, внутри появляется поле и курсор.
+ * кружок плавно тянется влево в пилюлю, внутри появляется поле и курсор.
  * Крестик возвращает кружок.
+ *
+ * Кнопка стоит справа: тянуться к левому нижнему углу на телефоне неудобно,
+ * большой палец правой руки туда не достаёт. Пилюля растёт влево, кружок
+ * остаётся на своём месте у правого края.
  */
 import React, { useRef, useState } from "react";
 import { Keyboard, Pressable, TextInput } from "react-native";
@@ -68,6 +72,7 @@ export function SearchFab({
       style={[
         inline
           ? {
+              alignSelf: "flex-end",
               height: 44,
               borderRadius: 22,
               backgroundColor: theme.text,
@@ -77,7 +82,7 @@ export function SearchFab({
             }
           : {
               position: "absolute",
-              left: 16,
+              right: 16,
               bottom,
               height: 44,
               borderRadius: 22,
@@ -94,13 +99,8 @@ export function SearchFab({
         box,
       ]}
     >
-      <Pressable
-        onPress={on ? close : open}
-        style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-        accessibilityLabel={on ? "Закрыть поиск" : "Поиск"}
-      >
-        <AppIcon name={on ? "close" : "search"} color={theme.bg} size={19} strokeWidth={2.1} />
-      </Pressable>
+      {/* Поле — первым, кружок — последним: пилюля якорится по правому краю,
+          поэтому раскрывается влево, а крестик остаётся под пальцем. */}
       {on ? (
         <TextInput
           ref={inputRef}
@@ -108,9 +108,16 @@ export function SearchFab({
           onChangeText={onChange}
           placeholder={placeholder}
           placeholderTextColor="rgba(8,8,10,0.45)"
-          style={{ flex: 1, fontSize: 14.5, color: theme.bg, paddingRight: 14, paddingVertical: 0 }}
+          style={{ flex: 1, fontSize: 14.5, color: theme.bg, paddingLeft: 16, paddingVertical: 0 }}
         />
       ) : null}
+      <Pressable
+        onPress={on ? close : open}
+        style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+        accessibilityLabel={on ? "Закрыть поиск" : "Поиск"}
+      >
+        <AppIcon name={on ? "close" : "search"} color={theme.bg} size={19} strokeWidth={2.1} />
+      </Pressable>
     </Animated.View>
   );
 }

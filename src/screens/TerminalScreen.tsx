@@ -144,16 +144,8 @@ export function TerminalScreen({ navigation }: { navigation: any }) {
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: termBg }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <StatusBar style="light" />
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingLeft: isTablet ? 16 : 8, paddingTop: insets.top + 6, paddingBottom: 6 }}>
-        {!isTablet && (
-          <Pressable
-            onPress={() => navigation.goBack()}
-            hitSlop={8}
-            style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-            accessibilityLabel="Назад"
-          >
-            <AppIcon name="arrow-left" size={22} color={termFg} />
-          </Pressable>
-        )}
+        {/* Терминал — корневой раздел: «назад» в шапке нет (как на планшете),
+            в чаты возвращает панель. */}
         <Text style={{ flex: 1, color: termFg, fontSize: 13, fontFamily: fonts.mono }}>
           {cwd}
         </Text>

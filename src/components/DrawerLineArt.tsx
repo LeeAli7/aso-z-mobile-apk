@@ -102,6 +102,7 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
   onSessionMenu,
   chats = true,
   current,
+  frozen = false,
 }: {
   /** ширина телефонной панели */
   width?: number;
@@ -131,6 +132,9 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
   chats?: boolean;
   /** Открытый раздел: строку помечаем, чтобы было видно, где ты находишься. */
   current?: string;
+  /** Палец тащит панель: строки не должны принимать тапы, иначе свайп по
+   *  названию сессии открывает её вместо закрытия панели. */
+  frozen?: boolean;
 }) {
   const insets = useSafeAreaInsets();
   // Высота нужна, чтобы клавиатура не вытолкнула весь список: в сплит-экране
@@ -165,7 +169,18 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
         alignItems: "center",
         gap: 16,
         minHeight: ROW_H,
-        paddingHorizontal: 22,
+        // Открытый раздел — серая плашка вокруг строки, как в рельсе на
+        // планшете. Точка в конце строки читалась хуже: в панели и без неё
+        // непонятно, где ты находишься.
+        paddingHorizontal: 16,
+        marginHorizontal: 6,
+        marginVertical: 1,
+        borderRadius: 14,
+        backgroundColor: active
+          ? theme.name === "dark"
+            ? "rgba(255,255,255,0.07)"
+            : "rgba(0,0,0,0.055)"
+          : "transparent",
         opacity: pressed ? 0.55 : 1,
       })}
       accessibilityRole="button"
@@ -189,11 +204,6 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
           </Text>
         ) : null}
       </View>
-      {/* Точка у открытого раздела: без неё панель выглядела одинаково в
-          любом разделе, и было непонятно, где ты находишься. */}
-      {active ? (
-        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: theme.text, opacity: 0.55 }} />
-      ) : null}
     </Pressable>
   );
 
@@ -355,7 +365,7 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
         <Reanimated.View
           // Закрытая (и закрывающаяся) панель тапов не ловит: пока окно ещё
           // едет влево, полоса панели уже оголена — тап по ней переключал чат.
-          pointerEvents={visible ? "auto" : "none"}
+          pointerEvents={frozen ? "none" : visible ? "auto" : "none"}
           style={[{
             position: "absolute",
             top: 0,

@@ -122,12 +122,12 @@ export function StorageScreen({ navigation }: { navigation: any }) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingLeft: isTablet ? 16 : 8, paddingTop: insets.top + 6, paddingBottom: 6 }}>
-        {(!isTablet || !atRoot) && (
+        {!atRoot && (
           <Pressable
-            onPress={() => (atRoot ? navigation.goBack() : setPath(parentOf(path)))}
+            onPress={() => setPath(parentOf(path))}
             hitSlop={8}
             style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-            accessibilityLabel={atRoot ? "Назад" : "На уровень вверх"}
+            accessibilityLabel="На уровень вверх"
           >
             <AppIcon name="arrow-left" size={22} color={theme.text} />
           </Pressable>

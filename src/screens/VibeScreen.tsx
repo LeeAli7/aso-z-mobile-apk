@@ -173,8 +173,11 @@ export function VibeScreen({ navigation }: { navigation: any }) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ flexDirection: "row", alignItems: "center", paddingTop: insets.top + 6, paddingHorizontal: 16, paddingBottom: 10 }}>
-        {(!isTablet || !!dept) && (
-          <IconButton name="arrow-left" size={20} onPress={() => (dept ? setDept(null) : navigation.goBack())} accessibilityLabel={t("back")} />
+        {/* Кнопка «назад» — только когда есть куда возвращаться внутри отдела.
+            На корне отдела (и на телефоне, и на планшете) её нет: шапка не
+            должна уводить из раздела назад в чаты, для этого есть панель. */}
+        {!!dept && (
+          <IconButton name="arrow-left" size={20} onPress={() => setDept(null)} accessibilityLabel={t("back")} />
         )}
         <View style={{ flex: 1, marginLeft: 6 }}>
           <Text numberOfLines={1} style={{ color: theme.text, fontSize: 22, fontWeight: "700", letterSpacing: -0.3 }}>
