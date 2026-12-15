@@ -13,12 +13,13 @@ import { AppIcon } from "../design-system/components/AppIcon";
 import { fonts } from "../theme/tokens";
 import { useApp } from "../store/AppStore";
 import { runCommandCapture, runtimeAvailable } from "../core/runtime";
+import { ASO_ROOT, ensureAsoTree, requestStorageAccess, useStorageStatus } from "../core/storage";
 import { useIsTablet } from "../layout/useIsTablet";
 
 type Entry = { name: string; dir: boolean; size: string };
 type Section = { path: string; entries: Entry[]; error?: string };
 
-const ROOTS = ["~", "/storage/emulated/0/Aso", "/storage/emulated/0/Download"];
+const ROOTS = [ASO_ROOT];
 const PREVIEW_LIMIT = 20000;
 
 function parseLs(out: string): Entry[] {
@@ -45,6 +46,7 @@ export function StorageScreen({ navigation }: { navigation: any }) {
   const { theme } = useApp();
   const insets = useSafeAreaInsets();
   const isTablet = useIsTablet();
+  const status = useStorageStatus();
   const [path, setPath] = useState("~");
   const [sections, setSections] = useState<Section[]>([]);
   const [loading, setLoading] = useState(true);
@@ -53,6 +55,7 @@ export function StorageScreen({ navigation }: { navigation: any }) {
 
   const load = useCallback(async () => {
     setLoading(true);
+    ensureAsoTree();
     if (!runtimeAvailable()) {
       setSections([{ path, entries: [], error: "Рантайм доступен только на Android" }]);
       setLoading(false);
@@ -152,6 +155,44 @@ export function StorageScreen({ navigation }: { navigation: any }) {
           <AppIcon name="refresh" size={19} color={theme.dim} />
         </Pressable>
       </View>
+
+      {status?.state === "denied" && (
+        <View
+          style={{
+            marginHorizontal: 20,
+            marginTop: 4,
+            marginBottom: 8,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: theme.border,
+            backgroundColor: theme.surface,
+            paddingHorizontal: 14,
+            paddingVertical: 12,
+          }}
+        >
+          <Text style={{ color: theme.text, fontSize: 14, fontWeight: "600" }}>Нет доступа к файлам ASO</Text>
+          <Text style={{ color: theme.dim, fontSize: 12.5, lineHeight: 18, marginTop: 5 }}>
+            Разрешение «Все файлы» отозвано — папки и файлы не читаются. Верните доступ, чтобы агент снова видел память и проекты.
+          </Text>
+          <Pressable
+            onPress={() => void requestStorageAccess()}
+            accessibilityRole="button"
+            accessibilityLabel="Вернуть доступ к файлам"
+            style={({ pressed }) => ({
+              alignSelf: "flex-start",
+              marginTop: 10,
+              paddingHorizontal: 14,
+              paddingVertical: 8,
+              borderRadius: 999,
+              backgroundColor: pressed ? theme.surface2 : theme.bg,
+              borderWidth: 1,
+              borderColor: theme.border,
+            })}
+          >
+            <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600" }}>Вернуть доступ</Text>
+          </Pressable>
+        </View>
+      )}
 
       {loading ? (
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>

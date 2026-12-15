@@ -4,8 +4,6 @@
  *  - сессии и их сообщения (AsyncStorage "aso_sessions")
  *  - активная сессия, тема, язык
  *  - кастомные провайдеры и их модели (SecureStore "aso_custom_providers")
- *  - Vibe-проекты (AsyncStorage "vibe:projects", "vibe:msgs:<id>")
- *  - файлы Vibe-проектов (documentDirectory/vibe/<id>/…)
  *  - агентское: память (aso_mem_user/aso_mem_memory), задачи (aso_todo),
  *    автозадачи (aso_cron_jobs)
  *  - Hermes-паритет: конфиг агента, тулcеты, голос, kanban, MCP, webhooks,
@@ -52,9 +50,6 @@ export interface BackupData {
   theme: string | null;
   lang: string | null;
   customProviders: unknown;
-  vibeProjects: unknown;
-  vibeMessages: Record<string, unknown>;
-  vibeFiles: Record<string, Record<string, string>>; // projectId -> { relPath: content }
   memUser: unknown;
   memMemory: unknown;
   todos: unknown;
@@ -69,29 +64,6 @@ export interface BackupData {
   curatorPinned: unknown;
   curatorLast: string | null;
   security: unknown;
-}
-
-function fsSupported(): boolean {
-  try {
-    const d = new Directory(Paths.document, "vibe");
-    return typeof d.exists === "boolean";
-  } catch {
-    return false;
-  }
-}
-
-function walkFiles(dir: Directory, prefix: string, acc: Record<string, string>): void {
-  for (const item of dir.list()) {
-    if (item instanceof File) {
-      try {
-        acc[prefix + item.name] = item.textSync?.() ?? "";
-      } catch {
-        // бинарные файлы пропускаем (JSON-бэкап текстовый)
-      }
-    } else if (item instanceof Directory) {
-      walkFiles(item, prefix + item.name + "/", acc);
-    }
-  }
 }
 
 /** Собрать все данные в один объект. */
@@ -125,7 +97,6 @@ export async function collectBackup(): Promise<BackupData> {
     themeRaw,
     langRaw,
     providersRaw,
-    projectsRaw,
     memUserRaw,
     memMemoryRaw,
     todosRaw,
@@ -146,7 +117,6 @@ export async function collectBackup(): Promise<BackupData> {
     AsyncStorage.getItem(KEYS_THEME),
     AsyncStorage.getItem(KEYS_LANG),
     SecureStore.getItemAsync(KEYS_PROVIDERS),
-    AsyncStorage.getItem(VIBE_PROJECTS),
     AsyncStorage.getItem(MEM_USER),
     AsyncStorage.getItem(MEM_MEMORY),
     AsyncStorage.getItem(TODO_KEY),
@@ -163,38 +133,6 @@ export async function collectBackup(): Promise<BackupData> {
     AsyncStorage.getItem(SECURITY_KEY),
   ]);
 
-  const vibeMessages: Record<string, unknown> = {};
-  let projects: any[] = [];
-  try {
-    projects = JSON.parse(projectsRaw ?? "[]");
-  } catch {}
-
-  if (Array.isArray(projects)) {
-    for (const p of projects) {
-      if (p && p.id) {
-        const raw = await AsyncStorage.getItem(VIBE_MSGS_PREFIX + p.id);
-        try {
-          vibeMessages[p.id] = JSON.parse(raw ?? "[]");
-        } catch {
-          vibeMessages[p.id] = [];
-        }
-      }
-    }
-  }
-
-  const vibeFiles: Record<string, Record<string, string>> = {};
-  if (fsSupported() && Array.isArray(projects)) {
-    for (const p of projects) {
-      if (!p || !p.id) continue;
-      const dir = new Directory(new Directory(Paths.document, "vibe"), p.id);
-      if (dir.exists) {
-        const acc: Record<string, string> = {};
-        walkFiles(dir, "", acc);
-        if (Object.keys(acc).length) vibeFiles[p.id] = acc;
-      }
-    }
-  }
-
   return {
     app: "aso-z",
     version: 1,
@@ -207,9 +145,6 @@ export async function collectBackup(): Promise<BackupData> {
     // Share, то есть доступен любому приложению с доступом к файлам. Ни
     // провайдеров без ключей, ни ключей без провайдеров пользователю не нужно.
     customProviders: redactProviders(providersRaw),
-    vibeProjects: projects,
-    vibeMessages,
-    vibeFiles,
     memUser: memUserRaw ? JSON.parse(memUserRaw) : [],
     memMemory: memMemoryRaw ? JSON.parse(memMemoryRaw) : [],
     todos: todosRaw ? JSON.parse(todosRaw) : [],
@@ -342,39 +277,10 @@ export async function importBackupFromFile(): Promise<{ ok: boolean; message: st
     if (data.curatorPinned) await AsyncStorage.setItem(CURATOR_PINNED, JSON.stringify(data.curatorPinned));
     if (typeof data.curatorLast === "string" && data.curatorLast) await AsyncStorage.setItem(CURATOR_LAST, data.curatorLast);
     if (data.security) await AsyncStorage.setItem(SECURITY_KEY, JSON.stringify(data.security));
-    // vibe-проекты
-    if (Array.isArray(data.vibeProjects)) {
-      await AsyncStorage.setItem(VIBE_PROJECTS, JSON.stringify(data.vibeProjects));
-      for (const p of data.vibeProjects) {
-        if (!p || !p.id) continue;
-        const msgs = data.vibeMessages?.[p.id];
-        if (msgs) await AsyncStorage.setItem(VIBE_MSGS_PREFIX + p.id, JSON.stringify(msgs));
-        // файлы проекта
-        const files = data.vibeFiles?.[p.id];
-        if (files && fsSupported()) {
-          const dir = new Directory(new Directory(Paths.document, "vibe"), p.id);
-          if (!dir.exists) dir.create({ idempotent: true, intermediates: true });
-          for (const [rel, content] of Object.entries(files)) {
-            const parts = rel.split("/").filter(Boolean);
-            const fileName = parts.pop();
-            if (!fileName) continue;
-            let cur = dir;
-            for (const seg of parts) {
-              const next = new Directory(cur, seg);
-              if (!next.exists) next.create({ idempotent: true, intermediates: true });
-              cur = next;
-            }
-            const f = new File(cur, fileName);
-            if (!f.exists) f.create({ intermediates: true });
-            await f.write(content);
-          }
-        }
-      }
-    }
 
     return {
       ok: true,
-      message: `Импортировано: ${Array.isArray(data.sessions) ? data.sessions.length : 0} сессий, ${Array.isArray(data.vibeProjects) ? data.vibeProjects.length : 0} проектов`,
+      message: `Импортировано: ${Array.isArray(data.sessions) ? data.sessions.length : 0} сессий`,
     };
   } catch (e: any) {
     return { ok: false, message: String(e?.message || e) };

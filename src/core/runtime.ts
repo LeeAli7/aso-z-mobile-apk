@@ -18,7 +18,7 @@ import {
   onOutput,
   onExit,
 } from "../../modules/aso-runtime/src";
-import { writeFile } from "./vibeLocal";
+import { relativeAgentPath, writeLog } from "./agentFiles";
 
 export interface RuntimeHandle {
   sessionId: number;
@@ -185,7 +185,8 @@ export function wrapPersistentBg(cmd: string, cwd?: string): string {
  */
 export function runCommandCapture(
   cmd: string,
-  projectId?: string,
+  /** @deprecated проектов больше нет; параметр оставлен ради старых вызовов. */
+  _projectId?: string,
   cwd?: string,
   limit = 4000,
   timeoutMs = 120_000,
@@ -240,12 +241,12 @@ export function runCommandCapture(
         return;
       }
       const text = r.output || "";
-      // длинный вывод → в файл проекта
-      if (projectId && text.length > 2000) {
+      // Очень длинный вывод → в ASO/logs, чтобы не засорять чат. Порог высокий
+      // намеренно: терминал должен показывать то, что реально вывела команда.
+      if (text.length > 12_000) {
         try {
-          const name = `.aso/cmd-${Date.now()}.txt`;
-          await writeFile(projectId, name, text);
-          resolve({ ok: true, output: `вывод сохранён в ${name} (${text.length} симв.)`, code: 0 });
+          const path = await writeLog("cmd", text);
+          resolve({ ok: true, output: `вывод сохранён в ${relativeAgentPath(path)} (${text.length} симв.)`, code: 0 });
           return;
         } catch {}
       }

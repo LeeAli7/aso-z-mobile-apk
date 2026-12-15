@@ -71,15 +71,9 @@ import { renderMarkdown, inlineFormulaText } from "../components/Markdown";
 import { ThinkingBlock } from "../components/kimi/ThinkingBlock";
 import { ToolCard } from "../components/kimi/ToolCard";
 import { fonts } from "../theme/tokens";
-import {
-  VibeProject,
-  listProjects,
-  treeFiles,
-  listFiles,
-  parseFileBlocks,
-  writeFile,
-} from "../core/vibeLocal";
-import { openInTermux, openFolderInFileManager, projectDirPath } from "../core/termux";
+import { parseFileBlocks, writeAgentFile } from "../core/agentFiles";
+import { ASO_ROOT } from "../core/storage";
+import { StorageBanner } from "../components/StorageBanner";
 import { parseCmdBlocks, runCommandCapture, runtimeAvailable } from "../core/runtime";
 import { IconButton } from "../design-system/components/IconButton";
 import { touchTarget } from "../design-system/tokens";
@@ -517,8 +511,6 @@ const cornerStyle = useAnimatedStyle(() => ({
     void ensureNotifyPermission();
     return () => { sh.remove(); hd.remove(); sub.remove(); };
   }, []);
-  // ── окно хранилища (проекты + файлы + инструкции, как у Hermes) ──
-  const [projects, setProjects] = useState<VibeProject[]>([]);
   // шторка фоновых процессов (рантайм/cron/делегация) — открывается только при наличии запущенных
   const [bgOpen, setBgOpen] = useState(false);
   const [summary, setSummary] = useState<StoredSummary | null>(null);
@@ -1206,11 +1198,6 @@ const cornerStyle = useAnimatedStyle(() => ({
   }, [active?.id, streamingNow]);
   // встроенных моделей больше нет: пока своя не добавлена — «Модель», а не «Aso»
   const modelName = model?.displayName ?? "Модель";
-  // Активный vibe-проект сессии (контекст агента).
-  const activeProject = active?.projectId
-    ? projects.find((p) => p.id === active.projectId) ?? null
-    : null;
-
   // Смена модели сессии (панель и команда /model). Объявлена ДО runSlashCommand,
   // иначе команда обращалась бы к ещё не инициализированной переменной.
   const switchModel = useCallback(
@@ -1415,25 +1402,6 @@ const cornerStyle = useAnimatedStyle(() => ({
       useNativeDriver: true,
     }).start();
   }, [showJump, jumpAnim]);
-
-  // ── Проекты: окно «всё в одном чате» ──
-  const loadProjects = useCallback(async () => {
-    try {
-      const list = await listProjects();
-      const withFiles = await Promise.all(
-        list.map(async (p) => {
-          const files = await listFiles(p.id).catch(() => []);
-          return { ...p, fileCount: files.length };
-        }),
-      );
-      setProjects(withFiles as any);
-    } catch {}
-  }, []);
-
-  useEffect(() => {
-    loadProjects();
-  }, [loadProjects]);
-
 
   const copyMsg = (m: Msg) => Clipboard.setStringAsync(m.content).catch(() => {});
   const shareMsg = (m: Msg) => Share.share({ message: m.content }).catch(() => {});
@@ -1718,18 +1686,9 @@ const cornerStyle = useAnimatedStyle(() => ({
         ? prev
         : [...prev, await buildHistoryMsg(null, attachParts, content)];
 
-      // ── Контекст проекта (как в Kimi: выбрал проект → агент знает, о чём речь) ──
-      const proj = cur?.projectId ? projects.find((p) => p.id === cur.projectId) : null;
-      let chatMessages: ChatMessage[] = history;
-      if (proj) {
-        const tree = await treeFiles(proj.id).catch(() => "(ошибка чтения)");
-        const ctx =
-          `Ты работаешь в проекте «${proj.name}».` +
-          (proj.desc ? `\nОписание: ${proj.desc}` : "") +
-          `\nФайлы проекта:\n${tree}` +
-          `\n\nКогда нужно создать или изменить файл — выводи блок в формате:\n[FILE: путь/имя.файла]\n\`\`\`язык\nсодержимое\n\`\`\`\nПосле блоков дай краткое резюме (2-4 предложения).`;
-        chatMessages = [{ role: "system", content: ctx }, ...history];
-      }
+      // Рабочая папка агента одна — корень ASO. Проект как отдельная
+      // сущность убран: папки лежат в ASO/projects и видны в «Хранилище».
+      const chatMessages: ChatMessage[] = history;
 
       // ── Память агента: факты о пользователе + заметки (как Hermes memory-плагин) ──
       // По роадмапу Hermes: память инжектится в USER-сообщение (не system) —
@@ -1825,7 +1784,7 @@ const cornerStyle = useAnimatedStyle(() => ({
           }, 33);
         }
         // fallback (plain-путь): агент написал [FILE:]/[CMD:] текстом — карточка как в Kimi
-        if (proj) {
+        {
           const fm = acc.match(/\[FILE:\s*([^\n\]]+)\]/);
           if (fm && !written.includes("__showed_" + fm[1])) {
             written.push("__showed_" + fm[1]);
@@ -1949,11 +1908,11 @@ const cornerStyle = useAnimatedStyle(() => ({
           return;
         }
         let finalText = clean || acc || (getRun(sid).stop ? "" : "(пусто)");
-        if (proj && toolIds.length === 0) {
+        if (toolIds.length === 0) {
           const blocks = parseFileBlocks(finalText || acc);
           for (const b of blocks) {
             try {
-              await writeFile(proj.id, b.path, b.content);
+              await writeAgentFile(b.path, b.content);
             } catch (e: any) {
               closeMsg(thinkId);
               if (textId) {
@@ -1975,7 +1934,7 @@ const cornerStyle = useAnimatedStyle(() => ({
               cmdReports.push(`$ ${cmd}\nрантайм доступен только на Android`);
               continue;
             }
-            const r = await runCommandCapture(cmd, proj?.id, proj ? projectDirPath(proj.id) : undefined);
+            const r = await runCommandCapture(cmd, undefined, ASO_ROOT);
             const detail = !r.ok && r.output?.trim()
               ? r.output.trim().split("\n").slice(-3).join("\n").slice(-500)
               : r.output?.trim() || r.error || "не удалось выполнить";
@@ -2121,7 +2080,7 @@ const cornerStyle = useAnimatedStyle(() => ({
             onError,
           },
           ctrl.signal,
-          { projectId: proj?.id, cwd: proj ? projectDirPath(proj.id) : undefined, sessionTitle: cur?.name, sessionId: sid, contextWindow: prefs.ctx, reasoning: prefs.reasoning, maxTokens: prefs.ctx, onToolProgress: (msg) => { beat(sid); if (!getRun(sid).stop) setToolNote(msg); } },
+          { cwd: ASO_ROOT, sessionTitle: cur?.name, sessionId: sid, contextWindow: prefs.ctx, reasoning: prefs.reasoning, maxTokens: prefs.ctx, onToolProgress: (msg) => { beat(sid); if (!getRun(sid).stop) setToolNote(msg); } },
         );
       } else {
         console.warn("[chat] ход БЕЗ инструментов — модель может прислать код текстом вместо файла");
@@ -2739,6 +2698,9 @@ const cornerStyle = useAnimatedStyle(() => ({
         </Reanimated.View>
 
       </View>
+
+      {/* доступ к ASO отозван — говорим об этом сразу, а не пустой памятью */}
+      <StorageBanner top={insets.top + 50} />
 
       {/* шторка фоновых процессов — только когда есть запущенные (рантайм/cron/делегация).
           Состояние стриминга видно по кнопке в капсуле внизу, там же стоп. */}

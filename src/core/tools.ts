@@ -361,7 +361,7 @@ registerTool({
       },
       cwd: {
         type: "string",
-        description: "Рабочая директория (необязательно, по умолчанию HOME)",
+        description: "Рабочая директория (необязательно, по умолчанию корень ASO: /storage/emulated/0/Aso)",
       },
       background: {
         type: "boolean",
@@ -430,7 +430,7 @@ registerTool({
   },
 });
 
-/* ── Тулы: файлы (vibe-ФС через терминал) ───────────────────────────────── */
+/* ── Тулы: файлы (ASO через терминал) ───────────────────────────────────── */
 
 function envHome(prefix: string): string {
   return `${prefix}/home`;
@@ -446,7 +446,7 @@ registerTool({
     properties: {
       path: {
         type: "string",
-        description: "Путь к директории (относительный путь проекта или абсолютный). Без пути — корень проекта.",
+        description: "Путь к директории (относительный — от корня ASO — или абсолютный). Без пути — корень ASO.",
       },
     },
   },

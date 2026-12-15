@@ -38,12 +38,6 @@ import { Button } from "../design-system/components/Button";
 import { Chip } from "../design-system/components/Chip";
 import { IconButton } from "../design-system/components/IconButton";
 
-// ключи хранилища (дублируют AppStore — чтобы не тянуть внутренности)
-const KEYS_SESSIONS = "aso_sessions";
-const KEYS_TOKEN = "aso_token";
-const KEYS_DEVICE = "aso_device";
-const KEYS_TMP = ["aso_theme", "aso_lang", "aso_sessions", "aso_active", "vibe:projects"];
-
 // ── Пресеты агента (UI Hermes-паритета, локальный стор).
 // NATIVE OWNER (Арес): движок agent-config — заменить на вызовы движка.
 const PREFS = {
