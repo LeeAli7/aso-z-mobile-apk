@@ -6,8 +6,8 @@
  * ошибка, подтверждение, разрушительное действие.
  * Главное действие — белая капсула с чёрным текстом, не цветная кнопка.
  */
-/** "system" резолвится в light/dark через Appearance (см. AppStore). */
-export type ThemeName = "light" | "dark" | "system";
+/** Тема одна — «КРОВЬ» (dark). Светлая вернётся позже отдельным набором. */
+export type ThemeName = "dark";
 
 export interface Theme {
   name: ThemeName;
@@ -49,7 +49,7 @@ export const fonts = {
   pixel: "PixelifySans",
 } as const;
 
-export const themes: Record<"light" | "dark", Theme> = {
+export const themes: Record<"dark", Theme> = {
   // «КРОВЬ» — основной вид приложения.
   dark: {
     name: "dark",
@@ -73,31 +73,6 @@ export const themes: Record<"light" | "dark", Theme> = {
     scrim: "rgba(0,0,0,.62)",
     danger: "#FF3B30",
     ok: "#ffffff",
-    warn: "#8e8e93",
-    purple: "#8e8e93",
-  },
-  // Светлый вариант той же системы — без цвета, с той же кровью.
-  light: {
-    name: "light",
-    bg: "#ffffff",
-    surface: "#f5f5f7",
-    surface2: "#ececef",
-    border: "#e3e3e8",
-    text: "#000000",
-    dim: "#6b6b70",
-    mute: "#9a9aa0",
-    accent: "#000000",
-    accentHi: "#1c1c1f",
-    accentDim: "#ededf0",
-    onAccent: "#ffffff",
-    ripple: "rgba(0,0,0,.08)",
-    userBubble: "#ececef",
-    userText: "#000000",
-    codeBg: "#0a0a0b",
-    codeText: "#e6e6ea",
-    scrim: "rgba(0,0,0,.45)",
-    danger: "#FF3B30",
-    ok: "#000000",
     warn: "#8e8e93",
     purple: "#8e8e93",
   },

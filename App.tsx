@@ -25,7 +25,6 @@ import { ChatScreen } from "./src/screens/ChatScreen";
 import { SettingsScreen } from "./src/screens/SettingsScreen";
 import { ProvidersScreen } from "./src/screens/ProvidersScreen";
 import { AgentScreen } from "./src/screens/AgentScreen";
-import { AgentSettingsScreen } from "./src/screens/AgentSettingsScreen";
 import { ConnectorsScreen } from "./src/screens/ConnectorsScreen";
 import { KanbanScreen } from "./src/screens/KanbanScreen";
 import { UsageScreen } from "./src/screens/UsageScreen";
@@ -209,7 +208,6 @@ function RootNav() {
       <Stack.Screen name="Main" component={ChatScreen} />
       <Stack.Screen name="Settings" component={SettingsScreen} />
       <Stack.Screen name="Agents" component={AgentScreen} />
-      <Stack.Screen name="AgentSettings" component={AgentSettingsScreen} />
       <Stack.Screen name="Providers" component={ProvidersScreen} />
       <Stack.Screen name="Connectors" component={ConnectorsScreen} />
       <Stack.Screen name="Kanban" component={KanbanScreen} />

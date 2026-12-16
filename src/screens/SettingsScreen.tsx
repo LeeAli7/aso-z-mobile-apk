@@ -1,8 +1,9 @@
 /**
- * Настройки — корень-список из 9 отделов-подокон (никаких простыней).
+ * Настройки — корень-список из 8 отделов-подокон (никаких простыней).
  *
  * Отделы: Аккаунт / Агент / Внешний вид / Голос / Память /
- * Безопасность / Делегация / Данные / О приложении.
+ * Безопасность / Данные / О приложении.
+ * Делегация — подраздел «Агент».
  * Корень — только список со стрелками и значками (Dept),
  * внутри каждого — свои контролы.
  *
@@ -14,6 +15,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useFocusEffect } from "@react-navigation/native";
 import { AppIcon } from "../design-system/components/AppIcon";
 import { DeptRow, DeptDivider, DeptBack, DeptDef } from "../components/Dept";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -32,6 +34,10 @@ import { exportBackupToFile, importBackupFromFile, wipeAllData } from "../core/b
 import * as Clipboard from "expo-clipboard";
 import { dumpTrace } from "../core/trace";
 import { notifyEnabled, setNotifyEnabled, ensureNotifyPermission } from "../core/agentNotify";
+import { listSkills, viewSkill, saveSkill, deleteSkill } from "../core/skills";
+import { memorySnapshot, clearMemory } from "../core/memory";
+import { runCurator } from "../core/selfImprove";
+import { confirmDangerous } from "../core/confirm";
 import { config, setApiBase } from "../core/env";
 import { showToast } from "../design-system/components/Toast";
 import { Button } from "../design-system/components/Button";
@@ -41,23 +47,17 @@ import { IconButton } from "../design-system/components/IconButton";
 // ── Пресеты агента (UI Hermes-паритета, локальный стор).
 // NATIVE OWNER (Арес): движок agent-config — заменить на вызовы движка.
 const PREFS = {
-  maxTurns: "aso_agent_max_turns",
   approvals: "aso_approvals_mode",
   compression: "aso_compression",
   sttEnabled: "aso_stt_enabled",
-  sttProvider: "aso_stt_provider",
-  ttsProvider: "aso_tts_provider",
   memoryEnabled: "aso_memory_enabled",
   redactSecrets: "aso_redact_secrets",
   delegationMax: "aso_delegation_max",
 };
 const PREF_DEFAULTS = {
-  maxTurns: "90",
   approvals: "smart",
   compression: "1",
   sttEnabled: "0",
-  sttProvider: "local",
-  ttsProvider: "edge",
   memoryEnabled: "1",
   redactSecrets: "1",
   delegationMax: "2",
@@ -95,7 +95,7 @@ async function savePref(name: string, value: string) {
   try { await AsyncStorage.setItem((PREFS as any)[name], value); } catch {}
 }
 
-type DeptKey = "account" | "agent" | "appearance" | "voice" | "memory" | "security" | "delegation" | "data" | "about";
+type DeptKey = "account" | "agent" | "appearance" | "voice" | "memory" | "security" | "data" | "about";
 
 export function SettingsScreen({ navigation }: { navigation: any }) {
   const { state, theme, dispatch, t } = useApp();
@@ -201,6 +201,66 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   const [prefs, setPrefs] = useState<Record<string, string>>(PREF_DEFAULTS);
   useEffect(() => { void loadPrefs().then(setPrefs); }, []);
 
+  // ── Память и навыки: переехали из отдельного AgentSettings.
+  const [memoryText, setMemoryText] = useState("");
+  const [skills, setSkills] = useState<{ name: string; description: string }[]>([]);
+  const [skillBody, setSkillBody] = useState<string | null>(null);
+  const [skillDraft, setSkillDraft] = useState({ name: "", description: "", body: "" });
+
+  const refreshAgent = useCallback(async () => {
+    setMemoryText((await memorySnapshot().catch(() => "")) || "Память пуста.");
+    setSkills(await listSkills().catch(() => []));
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshAgent();
+    }, [refreshAgent]),
+  );
+
+  const handleClearMemory = useCallback(() => {
+    Alert.alert("Очистить память", "Удалить все факты о пользователе и заметки агента?", [
+      { text: "Отмена", style: "cancel" },
+      {
+        text: "Очистить",
+        style: "destructive",
+        onPress: async () => {
+          await clearMemory();
+          setMemoryText("Память пуста.");
+          showToast("ok", "Память очищена");
+        },
+      },
+    ]);
+  }, []);
+
+  const handleSaveSkill = useCallback(async () => {
+    if (!skillDraft.name.trim() || !skillDraft.body.trim()) {
+      showToast("err", "Заполни имя и тело навыка");
+      return;
+    }
+    const msg = await saveSkill(
+      skillDraft.name.trim().toLowerCase().replace(/\s+/g, "_"),
+      skillDraft.description.trim(),
+      skillDraft.body.trim(),
+    );
+    showToast(msg.startsWith("Навык") ? "ok" : "err", msg.slice(0, 120));
+    setSkillDraft({ name: "", description: "", body: "" });
+    setSkillBody(null);
+    await refreshAgent();
+  }, [skillDraft, refreshAgent]);
+
+  const handleDeleteSkill = useCallback(
+    async (name: string) => {
+      confirmDangerous("Удалить навык?", `«${name}» будет удалён безвозвратно.`, async () => {
+        const msg = await deleteSkill(name);
+        showToast(msg.startsWith("Навык") ? "ok" : "err", msg.slice(0, 120));
+        setSkillBody(null);
+        await refreshAgent();
+      });
+    },
+    [refreshAgent],
+  );
+
   // безопасность читается из единого стора, а не из одного legacy-флага
   const [security, setSecurityState] = useState(DEFAULT_SECURITY_CONFIG);
   const [blocklistText, setBlocklistText] = useState("");
@@ -220,8 +280,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
     void savePref(name, value);
     // единый стор агента: зеркалим в agentConfig, иначе значение живёт
     // только в legacy-ключе, а движок читает JSON и переключатель «не работает»
-    if (name === "maxTurns") void saveAgentConfig({ maxTurns: parseInt(value, 10) || 90 });
-    else if (name === "approvals") void saveAgentConfig({ approvalsMode: value as any });
+    if (name === "approvals") void saveAgentConfig({ approvalsMode: value as any });
     else if (name === "compression") void saveAgentConfig({ compressionEnabled: value !== "0" });
     else if (name === "memoryEnabled") void saveAgentConfig({ memoryEnabled: value !== "0" });
     else if (name === "delegationMax") void saveAgentConfig({ maxConcurrentChildren: parseInt(value, 10) || 2 });
@@ -314,10 +373,9 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
     { key: "account", title: t("grp_acc"), sub: isSynced ? `@${state.profile?.username}` : t("not_connected"), icon: "send" },
     { key: "agent", title: t("grp_agent"), sub: `${prefs.approvals}`, icon: "bolt" },
     { key: "appearance", title: t("grp_appearance"), sub: `${state.theme} · ${state.lang}`, icon: "eye" },
-    { key: "voice", title: t("grp_voice"), sub: `${prefs.sttProvider} · ${prefs.ttsProvider}`, icon: "mic" },
+    { key: "voice", title: t("grp_voice"), sub: prefs.sttEnabled === "1" ? "STT вкл" : "STT выкл", icon: "mic" },
     { key: "memory", title: t("grp_memory"), sub: prefs.memoryEnabled === "1" ? t("connected") : t("not_connected"), icon: "bulb" },
     { key: "security", title: t("grp_security"), sub: prefs.redactSecrets === "1" ? t("connected") : t("not_connected"), icon: "check-circle" },
-    { key: "delegation", title: t("grp_delegation"), sub: `max ${prefs.delegationMax}`, icon: "group" },
     { key: "data", title: t("grp_data"), sub: t("subscription"), icon: "box" },
     { key: "about", title: "О приложении", sub: APP_VERSION, icon: "info" },
   ];
@@ -472,6 +530,94 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
             </View>
             <DeptDivider theme={theme} />
             <Row label={t("providers")} onPress={() => navigation.navigate("Providers")} value="" theme={theme} />
+            <DeptDivider theme={theme} />
+
+            <View style={{ padding: 14, backgroundColor: theme.surface }}>
+              <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 4 }}>Навыки (SKILL.md)</Text>
+              <Text style={{ color: theme.dim, fontSize: 11.5, lineHeight: 17, marginBottom: 8 }}>
+                Агент создаёт их сам после сложных задач. Нажми на навык, чтобы посмотреть тело.
+              </Text>
+              {skills.length === 0 ? (
+                <Text style={{ color: theme.mute, fontSize: 12.5, marginBottom: 6 }}>Навыков пока нет.</Text>
+              ) : (
+                skills.map((s) => (
+                  <Pressable
+                    key={s.name}
+                    onPress={async () => setSkillBody(await viewSkill(s.name))}
+                    android_ripple={{ color: theme.ripple }}
+                    style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", paddingVertical: 8, opacity: pressed ? 0.8 : 1 })}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600", fontFamily: fonts.mono }}>{s.name}</Text>
+                      <Text style={{ color: theme.dim, fontSize: 11.5, marginTop: 1 }} numberOfLines={1}>{s.description}</Text>
+                    </View>
+                    <Pressable onPress={() => void handleDeleteSkill(s.name)} hitSlop={8} style={{ padding: 4 }}>
+                      <AppIcon name="delete" size={17} color={theme.danger} />
+                    </Pressable>
+                  </Pressable>
+                ))
+              )}
+              {skillBody !== null && (
+                <View style={{ marginTop: 6 }}>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                    <Text style={{ color: theme.accentHi, fontSize: 11, fontFamily: fonts.mono }}>SKILL.md</Text>
+                    <Pressable onPress={() => setSkillBody(null)}><Text style={{ color: theme.dim, fontSize: 11 }}>скрыть</Text></Pressable>
+                  </View>
+                  <Text style={{ color: theme.text, fontSize: 11.5, fontFamily: fonts.mono, lineHeight: 16 }} numberOfLines={12}>
+                    {skillBody.slice(0, 2500)}
+                  </Text>
+                </View>
+              )}
+              <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 10 }} />
+              <TextInput
+                value={skillDraft.name}
+                onChangeText={(v) => setSkillDraft({ ...skillDraft, name: v })}
+                placeholder="имя (латиница/дефисы)"
+                placeholderTextColor={theme.mute}
+                autoCapitalize="none"
+                style={[inputStyle(theme), { fontFamily: fonts.mono }]}
+              />
+              <View style={{ height: 6 }} />
+              <TextInput
+                value={skillDraft.description}
+                onChangeText={(v) => setSkillDraft({ ...skillDraft, description: v })}
+                placeholder="описание (по чему искать)"
+                placeholderTextColor={theme.mute}
+                style={inputStyle(theme)}
+              />
+              <View style={{ height: 6 }} />
+              <TextInput
+                value={skillDraft.body}
+                onChangeText={(v) => setSkillDraft({ ...skillDraft, body: v })}
+                placeholder="тело навыка: шаги, команды, питфоллы"
+                placeholderTextColor={theme.mute}
+                multiline
+                style={[inputStyle(theme), { minHeight: 70, textAlignVertical: "top" }]}
+              />
+              <View style={{ height: 8 }} />
+              <Button title="Сохранить навык" variant="primary" onPress={handleSaveSkill} />
+              <View style={{ height: 8 }} />
+              <Button
+                title="Запустить куратора (архив старых)"
+                variant="ghost"
+                onPress={async () => {
+                  const msg = await runCurator();
+                  showToast("info", msg.slice(0, 120));
+                  await refreshAgent();
+                }}
+              />
+            </View>
+            <DeptDivider theme={theme} />
+            <View style={{ padding: 14, backgroundColor: theme.surface }}>
+              <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 8 }}>
+                Делегация: {prefs.delegationMax} параллельно
+              </Text>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                {(["1", "3", "5"] as const).map((v) => (
+                  <Chip key={v} label={v} active={prefs.delegationMax === v} onPress={() => setPref("delegationMax", v)} />
+                ))}
+              </View>
+            </View>
           </View>
         )}
 
@@ -520,16 +666,23 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
         {/* ── Память ── */}
         {dept === "memory" && (
           <View style={{ borderRadius: 20, borderWidth: 1, borderColor: theme.border, overflow: "hidden" }}>
+            <View style={{ padding: 14, backgroundColor: theme.surface }}>
+              <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 6 }}>Что агент помнит</Text>
+              <Text style={{ color: theme.dim, fontSize: 12, lineHeight: 18, marginBottom: 10 }}>{memoryText.slice(0, 1200)}</Text>
+              <Button title="Очистить память" variant="danger" onPress={handleClearMemory} />
+            </View>
+            <DeptDivider theme={theme} />
             <View style={{ paddingHorizontal: 14, paddingVertical: 10, backgroundColor: theme.surface, flexDirection: "row", alignItems: "center" }}>
-              <Text style={{ color: theme.text, fontSize: 13.5, flex: 1 }}>{t("memory_enabled")}</Text>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={{ color: theme.text, fontSize: 13.5 }}>{t("memory_enabled")}</Text>
+                <Text style={{ color: theme.dim, fontSize: 11.5, marginTop: 2 }}>Выключено — агент не подмешивает память в контекст</Text>
+              </View>
               <Toggle
                 value={prefs.memoryEnabled === "1"}
                 onChange={(v) => setPref("memoryEnabled", v ? "1" : "0")}
                 theme={theme}
               />
             </View>
-            <DeptDivider theme={theme} />
-            <Row label="Агент: память, навыки, задачи" onPress={() => navigation.navigate("AgentSettings")} value="" theme={theme} />
           </View>
         )}
 
@@ -570,22 +723,6 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
                 style={{ minHeight: 66, color: theme.text, fontSize: 13, fontFamily: fonts.mono, textAlignVertical: "top" }}
               />
             </View>
-          </View>
-        )}
-
-        {/* ── Делегация ── */}
-        {dept === "delegation" && (
-          <View style={{ borderRadius: 20, borderWidth: 1, borderColor: theme.border, overflow: "hidden" }}>
-            <View style={{ padding: 14, backgroundColor: theme.surface }}>
-              <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 8 }}>{t("delegation_max")}: {prefs.delegationMax}</Text>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                {(["1", "3", "5"] as const).map((v) => (
-                  <Chip key={v} label={v} active={prefs.delegationMax === v} onPress={() => setPref("delegationMax", v)} />
-                ))}
-              </View>
-            </View>
-            <DeptDivider theme={theme} />
-            <Row label="Агент: автозадачи, куратор" onPress={() => navigation.navigate("AgentSettings")} value="" theme={theme} />
           </View>
         )}
 
@@ -650,6 +787,19 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
       </ScrollView>
     </View>
   );
+}
+
+function inputStyle(c: any) {
+  return {
+    borderWidth: 1,
+    borderColor: c.border,
+    borderRadius: 10,
+    backgroundColor: c.surface2,
+    color: c.text,
+    fontSize: 13,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  };
 }
 
 function Row({ label, onPress, value, theme }: { label: string; onPress: () => void; value: string; theme: any }) {

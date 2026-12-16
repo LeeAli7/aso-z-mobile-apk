@@ -234,8 +234,9 @@ export async function importBackupFromFile(): Promise<{ ok: boolean; message: st
       await AsyncStorage.setItem(KEYS_ACTIVE, data.activeSessionId);
     }
     // настройки
-    if (data.theme === "light" || data.theme === "dark" || data.theme === "system") {
-      await AsyncStorage.setItem(KEYS_THEME, data.theme);
+    // Тема одна: что бы ни лежало в бэкапе — light/system приводим к dark.
+    if (data.theme) {
+      await AsyncStorage.setItem(KEYS_THEME, "dark");
     }
     if (data.lang === "ru" || data.lang === "en") {
       await AsyncStorage.setItem(KEYS_LANG, data.lang);

@@ -14,7 +14,6 @@ import { DeptRow, DeptDivider, DeptBack, DeptDef } from "../components/Dept";
 import { useIsTablet } from "../layout/useIsTablet";
 
 const AGENTS: { icon: string; name: string; desc: string; tag: string | null; route: string }[] = [
-  { icon: "groups", name: "Субагенты", desc: "Параллельные задачи: лимит и настройка", tag: "Настройка", route: "AgentSettings" },
   { icon: "chat", name: "Обычный чат", desc: "Агент с инструментами в главном чате", tag: "Открыть", route: "Main" },
   { icon: "code", name: "Кодер", desc: "Пишет и правит код в папке проекта", tag: "Хранилище", route: "Storage" },
   { icon: "terminal", name: "Терминал", desc: "Команды в нативном рантайме", tag: "Открыть", route: "Terminal" },
@@ -101,20 +100,6 @@ export function AgentScreen({ navigation }: { navigation: any }) {
                 <AppIcon name="chevron-right" size={18} color={theme.mute} />
               </Pressable>
             ))}
-            <Pressable
-              onPress={() => navigation.navigate("AgentSettings")}
-              style={({ pressed }) => ({
-                flexDirection: "row", alignItems: "center", gap: 12,
-                padding: 13, borderRadius: 20, marginTop: 4,
-                backgroundColor: "transparent", borderWidth: 1, borderColor: theme.border,
-                opacity: pressed ? 0.8 : 1,
-              })}
-            >
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: theme.accentHi, fontSize: 13, fontWeight: "600" }}>Настройки агента: память, навыки</Text>
-              </View>
-              <AppIcon name="chevron-right" size={18} color={theme.mute} />
-            </Pressable>
           </>
         )}
       </ScrollView>

@@ -4,7 +4,7 @@
  * Глубина ровно два уровня:
  *   • корень — Чаты, Агенты, Коннекторы, Терминал, Хранилище, Настройки;
  *   • второй уровень — экран, открытый из корня (Доска, Использование,
- *     Настройки агента, Провайдеры).
+ *     Провайдеры).
  *
  * Панель всегда подсвечивает КОРЕНЬ открытого экрана: на «Доске» горит
  * «Агенты», в «Провайдерах» — шестерня настроек. Третьего уровня нет:
@@ -19,7 +19,6 @@ export type RouteName =
   | "Terminal"
   | "Storage"
   | "Settings"
-  | "AgentSettings"
   | "Providers"
   | "Kanban"
   | "Usage";
@@ -36,7 +35,6 @@ export const ROOT_ROUTES: RouteName[] = [
 
 /** Второй уровень: экран → его корень. */
 export const CHILD_PARENT: Partial<Record<RouteName, RouteName>> = {
-  AgentSettings: "Agents",
   Kanban: "Agents",
   Usage: "Agents",
   Providers: "Settings",

@@ -109,7 +109,6 @@ type Action =
   | { type: "SET_READY" }
   | { type: "SET_TOKEN"; token: string | null }
   | { type: "SET_PROFILE"; profile: State["profile"] }
-  | { type: "SET_THEME"; theme: ThemeName }
   | { type: "SET_LANG"; lang: Lang }
   | { type: "SET_MODELS"; models: ModelInfo[] }
   | { type: "SET_CUSTOM_MODELS"; models: ModelInfo[] }
@@ -163,8 +162,6 @@ function reducer(state: State, action: Action): State {
       return { ...state, token: action.token };
     case "SET_PROFILE":
       return { ...state, profile: action.profile };
-    case "SET_THEME":
-      return { ...state, theme: action.theme };
     case "SET_LANG":
       return { ...state, lang: action.lang };
     case "SET_MODELS":
@@ -345,7 +342,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           AsyncStorage.getItem(KEYS.active),
           AsyncStorage.getItem(KEYS.defaultModel),
         ]);
-        if (th === "light" || th === "dark" || th === "system") dispatch({ type: "SET_THEME", theme: th });
+        // Тема одна: старые «light»/«system» приводим к dark и переписываем ключ.
+        if (th && th !== "dark") AsyncStorage.setItem(KEYS.theme, "dark").catch(() => {});
         if (lg === "ru" || lg === "en") dispatch({ type: "SET_LANG", lang: lg });
         if (defModelRaw) dispatch({ type: "SET_DEFAULT_MODEL", modelId: defModelRaw });
         dispatch({ type: "SET_TOKEN", token: tok });
