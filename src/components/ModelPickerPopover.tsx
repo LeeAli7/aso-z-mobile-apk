@@ -164,7 +164,7 @@ export function ModelPickerPopover({
   const cur = models.find((m) => m.modelName === current);
   // Верхняя ступень — реальное окно модели от провайдера, а не 200K «на глаз».
   const ctxSteps = ctxStepsFor(maxCtx);
-  const ctxIdx = Math.max(0, ctxSteps.steps.findIndex((c) => c >= prefs.ctx));
+  const ctxIdx = Math.max(0, ctxSteps.steps.findIndex((c) => c >= prefs.ctxWindow));
   // Модели, которые не умеют совсем без размышлений: ползунок не врёт «Выкл»,
   // первый шаг называется «Минимум» — именно его и отправляем.
   const cannotOff = /gemini-(3|4)|gemini-2\.5-pro|gpt-5|(^|\/)o[134](-|$)/i.test(cur?.modelName ?? "");
@@ -377,7 +377,7 @@ export function ModelPickerPopover({
               color={theme.text}
               text={theme.text}
               dim={theme.dim}
-              onCommit={(i) => onPrefs({ ...prefs, ctx: ctxSteps.steps[i] })}
+              onCommit={(i) => onPrefs({ ...prefs, ctxWindow: ctxSteps.steps[i] })}
               note={
                 maxCtx
                   ? `Максимум модели — ${fmtTokens(maxCtx)}; при заполнении сжимаю в сводку`

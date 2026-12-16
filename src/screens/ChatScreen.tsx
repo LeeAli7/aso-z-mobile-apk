@@ -1119,12 +1119,16 @@ const cornerStyle = useAnimatedStyle(() => ({
   }, [active?.id, active?.modelId, allModels.length]);
   // Рассуждение и контекст — свои у каждой модели, живут в AsyncStorage.
   const [prefs, setPrefs] = useState<ModelPrefs>(DEFAULT_PREFS);
+  const [prefsOwner, setPrefsOwner] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
     const name = model?.modelName;
+    setPrefsOwner(null);
     if (!name) return;
     void loadPrefs(name).then((p) => {
-      if (alive) setPrefs(p);
+      if (!alive) return;
+      setPrefs(p);
+      setPrefsOwner(name);
     });
     return () => {
       alive = false;
@@ -1152,13 +1156,15 @@ const cornerStyle = useAnimatedStyle(() => ({
       alive = false;
     };
   }, [model?.modelName, model?.baseUrl]);
-  // Сохранённый контекст мог быть больше, чем модель отдаёт: подрезаем.
+  // Сохранённое окно могло быть больше, чем модель отдаёт: подрезаем.
+  // Потолок ответа в prefs не хранится — gateway считает его сам.
   useEffect(() => {
-    if (!meta?.ctx || !prefs.ctx) return;
-    if (prefs.ctx > meta.ctx) applyPrefs({ ...prefs, ctx: clampCtx(prefs.ctx, meta.ctx) });
-  }, [meta?.ctx, prefs.ctx]);
+    if (!meta || !model?.modelName || prefsOwner !== model.modelName) return;
+    if (!meta.ctx || prefs.ctxWindow <= meta.ctx) return;
+    applyPrefs({ ...prefs, ctxWindow: Math.max(1, clampCtx(prefs.ctxWindow, meta.ctx)) });
+  }, [meta?.ctx, prefs.ctxWindow, applyPrefs, prefsOwner, model?.modelName]);
   // Первый раз на этой модели: ползунок сразу встаёт на реальный максимум
-  // провайдера, а не на 8K по умолчанию.
+  // провайдера, а не на 8K по умолчанию. Потолок ответа в prefs не хранится.
   useEffect(() => {
     const name = model?.modelName;
     const cap = meta?.ctx;
@@ -1166,9 +1172,10 @@ const cornerStyle = useAnimatedStyle(() => ({
     let alive = true;
     void hasPrefs(name).then((exists) => {
       if (!alive || exists) return;
-      const target = Math.floor(cap);
-      setPrefs({ ...DEFAULT_PREFS, ctx: target });
-      void savePrefs(name, { ...DEFAULT_PREFS, ctx: target });
+      const target = Math.max(1, Math.floor(cap));
+      const initial = { ...DEFAULT_PREFS, ctxWindow: target };
+      setPrefs(initial);
+      void savePrefs(name, initial);
     });
     return () => {
       alive = false;
@@ -2025,12 +2032,24 @@ const cornerStyle = useAnimatedStyle(() => ({
       // Если тулсеты почему-то не отдали ни одного инструмента — не остаёмся
       // без рук (модель сразу начнёт присылать код текстом), берём все.
       const toolDefs = gatedDefs.length ? gatedDefs : getToolDefs();
-      // Диагностика: по этой строке видно, дали ли модели инструменты вообще.
+      // Диагностика: по этой строке видно, дали ли модели инструменты вообще
+      // и почему выбрана ветка. Раньше лог писал только «рантайм: false», без
+      // причины (не Android / модуль AsoRuntime не загружен / пустой реестр).
+      const rtOk = runtimeAvailable();
+      const branchAgent = rtOk && toolDefs.length > 0;
+      const branchReason = branchAgent
+        ? "рантайм доступен, инструменты есть"
+        : !rtOk
+          ? Platform.OS === "android"
+            ? "рантайм недоступен: нативный модуль AsoRuntime не загружен"
+            : `рантайм недоступен: платформа ${Platform.OS}, не Android`
+          : `пустой список инструментов: gated ${gatedDefs.length}, всего ${getToolDefs().length}`;
+      const branchName = branchAgent ? "agent" : "plain";
       console.log(
-        `[chat] ход: ${model.modelName} | инструментов: ${toolDefs.length} | рантайм: ${runtimeAvailable()}`,
+        `[chat] ход: ${model.modelName} | инструментов: ${toolDefs.length} | рантайм: ${rtOk} | ветка: ${branchName} (${branchReason}) | max_tokens: авто | окно: ${prefs.ctxWindow}`,
       );
-      trace("turn", `ход начат: ${model.modelName} · инструментов ${toolDefs.length} · история ${chatMessages.length} сообщ. · max_tokens ${prefs.ctx ?? "авто"} · рассуждение ${prefs.reasoning ?? "по умолчанию"}`);
-      if (runtimeAvailable() && toolDefs.length > 0) {
+      trace("turn", `ход начат: ${model.modelName} · ветка ${branchName} (${branchReason}) · инструментов ${toolDefs.length} · история ${chatMessages.length} сообщ. · max_tokens авто (gateway) · окно ${prefs.ctxWindow} · рассуждение ${prefs.reasoning ?? "по умолчанию"}`);
+      if (branchAgent) {
         await streamAgentChat(
           model,
           chatMessages,
@@ -2078,7 +2097,7 @@ const cornerStyle = useAnimatedStyle(() => ({
             onError,
           },
           ctrl.signal,
-          { cwd: ASO_ROOT, sessionTitle: cur?.name, sessionId: sid, contextWindow: prefs.ctx, reasoning: prefs.reasoning, maxTokens: prefs.ctx, onToolProgress: (msg) => { beat(sid); if (!getRun(sid).stop) setToolNote(msg); } },
+          { cwd: ASO_ROOT, sessionTitle: cur?.name, sessionId: sid, contextWindow: prefs.ctxWindow, reasoning: prefs.reasoning, onToolProgress: (msg) => { beat(sid); if (!getRun(sid).stop) setToolNote(msg); } },
         );
       } else {
         console.warn("[chat] ход БЕЗ инструментов — модель может прислать код текстом вместо файла");
@@ -2090,7 +2109,7 @@ const cornerStyle = useAnimatedStyle(() => ({
           onStep: (label) => setStep({ sid, label }),
           onDone: (clean) => { void finalize(clean || acc); },
           onError,
-        }, ctrl.signal, { maxTokens: prefs.ctx, reasoning: prefs.reasoning });
+        }, ctrl.signal, { contextWindow: prefs.ctxWindow, reasoning: prefs.reasoning });
       }
       } catch (e: any) {
         // Ход упал мимо onError — показываем причину и оставляем сообщение с
@@ -2113,7 +2132,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         trace("turn", `ход закрыт: ${model.modelName} за ${Math.round(spent / 100) / 10} с, токенов стрима ${streamStatsRef.current[sid]?.tok ?? 0}`);
       }
     },
-    [active, dispatch, model, setActive, scrollBottom, attachments, runSlashCommand, streamingSessions, prefs.ctx, prefs.reasoning, newChatIfIdle],
+    [active, dispatch, model, setActive, scrollBottom, attachments, runSlashCommand, streamingSessions, prefs.ctxWindow, prefs.reasoning, newChatIfIdle],
   );
 
   // ── Cron-раннер автозадач (P2.2) ──
@@ -2457,8 +2476,8 @@ const cornerStyle = useAnimatedStyle(() => ({
         });
         showError(err);
       },
-    }, ctrl.signal, { maxTokens: prefs.ctx, reasoning: prefs.reasoning });
-  }, [active, editTarget, editValue, model, dispatch, scrollBottom, prefs.ctx, prefs.reasoning]);
+    }, ctrl.signal, { contextWindow: prefs.ctxWindow, reasoning: prefs.reasoning });
+  }, [active, editTarget, editValue, model, dispatch, scrollBottom, prefs.ctxWindow, prefs.reasoning]);
 
   const confirmRename = useCallback(() => {
     if (!renameTarget) return;

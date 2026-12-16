@@ -27,6 +27,7 @@ import {
 } from "./compaction";
 import { pickMaxOut } from "./modelLimits";
 import { loadMeta, markNoReasoning, peekMeta } from "./modelMeta";
+import { MAX_OUTPUT_CEILING, clampMaxOutput } from "./modelPrefs";
 import { runToolStep } from "./toolStep";
 import { planBudget, planRetry } from "./retryPlan";
 import { isGoogleEndpoint, isGoogleModel, sanitizeGoogleBody } from "./googleBody";
@@ -221,8 +222,10 @@ export function loadModels(): ModelInfo[] {
  */
 /** Настройки конкретного запроса: потолок ответа и уровень рассуждения. */
 export type ChatOpts = {
-  /** max_tokens: 8192 по умолчанию, если пользователь не поднял ползунок */
+  /** Потолок ответа в токенах; окно сюда НЕ передаётся. */
   maxTokens?: number;
+  /** Окно контекста модели (для клампа max_tokens по свободному месту). */
+  contextWindow?: number;
   /** 0 — выкл, 1..3 → reasoning_effort low/medium/high */
   reasoning?: 0 | 1 | 2 | 3;
 };
@@ -278,11 +281,30 @@ async function streamChatInner(
     console.warn("[gateway] история почищена:", (messages as any[]).length, "→", fixedMsgs.length);
     messages = fixedMsgs as typeof messages;
   }
+  // max_tokens — это потолок ОТВЕТА, а не окно контекста. Клампим его по
+  // паспорту модели и по свободному месту окна после оценки входа: иначе
+  // запрос с max_tokens = окно (например 1M) не влезает сам в себя.
+  const metaNow = peekMeta(model);
+  const metaKey = `${model.baseUrl}|${model.modelName}`;
+  if (!outLimits.has(metaKey)) prefetchMaxOut(model);
+  const requestedWin = opts?.contextWindow ?? metaNow?.ctx;
+  const ctxWin =
+    requestedWin && metaNow?.ctx ? Math.min(requestedWin, metaNow.ctx) : requestedWin;
+  const inputEstimate =
+    estimateTokens(messages) + Math.ceil(String(model.systemPrompt ?? "").length / 3.2);
+  const maxTokens = clampMaxOutput(opts?.maxTokens ?? MAX_OUTPUT_CEILING, {
+    windowTokens: ctxWin,
+    modelMaxOut: outLimits.get(metaKey) ?? metaNow?.maxOut,
+    inputTokens: inputEstimate,
+  });
+  console.log(
+    `[gateway] ветка plain: ${model.modelName} | max_tokens ${maxTokens} (запрошено ${opts?.maxTokens ?? "по умолчанию"}, окно ${ctxWin ?? "неизвестно"}, вход ~${inputEstimate})`,
+  );
   const payload: Record<string, unknown> = {
     model: resolveModelId(model),
     messages,
     temperature: model.temperature ?? 0.7,
-    max_tokens: opts?.maxTokens ?? 8192,
+    max_tokens: maxTokens,
     stream: true,
   };
   // «Выкл» — поля в запросе нет вообще: так ни один провайдер не пострадает.
@@ -308,7 +330,7 @@ async function streamChatInner(
         messages,
         tools: [],
         systemPrompt: model.systemPrompt,
-        maxTokens: opts?.maxTokens ?? 8192,
+        maxTokens,
         temperature: model.temperature ?? 0.7,
       })
     : anth
@@ -971,6 +993,8 @@ async function streamAgentChatInner(
         onRetry: callbacks.onRetry,
         onRetryEnd: callbacks.onRetryEnd,
         reasoning: options?.reasoning,
+        contextWindow: options?.contextWindow,
+        maxTokens: options?.maxTokens,
       });
       callbacks.onRetryEnd?.();
       if (r.toolChoiceRejected) toolChoiceRejected = true;
@@ -1321,6 +1345,10 @@ async function agentRequest(
     onRetryEnd?: () => void;
     /** Уровень рассуждения из окна модели: 0 — выкл, 1 — низкий, 2 — средний, 3 — высокий. */
     reasoning?: 0 | 1 | 2 | 3;
+    /** Окно контекста модели — для клампа max_tokens по свободному месту. */
+    contextWindow?: number;
+    /** Потолок ответа; окно контекста сюда не подставляется. */
+    maxTokens?: number;
   },
 ): Promise<AgentRequestResult> {
   // Без id модели запрос бессмысленен: провайдер ответит «модель не выбрана»,
@@ -1378,7 +1406,11 @@ async function agentRequest(
     // кругу. Теперь после первого 413 ответ уже 2048, а вход ужат под бюджет.
     const key = `${model.baseUrl}|${model.modelName}`;
     const knownTpm = tpmLimits.get(key);
-    const knownOut = outLimits.get(key) ?? 8192;
+    const modelMetaNow = peekMeta(model);
+    const knownOut = Math.min(
+      outLimits.get(key) ?? modelMetaNow?.maxOut ?? MAX_OUTPUT_CEILING,
+      opts?.maxTokens ?? MAX_OUTPUT_CEILING,
+    );
     if (!knownTpm) prefetchMaxOut(model);
     const toolsTokens = Math.ceil(JSON.stringify(tools).length / cpt);
     const historyChars = messages.reduce(
@@ -1392,7 +1424,18 @@ async function agentRequest(
       sysTokens: Math.ceil(String(model.systemPrompt ?? "").length / 3.5),
       historyChars,
     });
-    const maxOut = Math.min(knownOut, budget.maxOut);
+    const inputTokens =
+      Math.ceil(String(model.systemPrompt ?? "").length / 3.5) +
+      toolsTokens +
+      Math.ceil(historyChars / cpt);
+    const maxOut = clampMaxOutput(Math.min(knownOut, budget.maxOut), {
+      windowTokens: Math.min(opts?.contextWindow ?? 1_048_576, modelMetaNow?.ctx ?? 1_048_576),
+      modelMaxOut: outLimits.get(key) ?? modelMetaNow?.maxOut,
+      inputTokens,
+    });
+    console.log(
+      `[gateway] ветка agent: ${model.modelName} | max_tokens ${maxOut} (потолок модели ${modelMetaNow?.maxOut ?? "неизвестно"}, окно ${Math.min(opts?.contextWindow ?? 1_048_576, modelMetaNow?.ctx ?? 1_048_576)}, вход ~${inputTokens})`,
+    );
     if (budget.historyBudget) {
       // бюджет — в токенах, shrinkMessages ждёт токены
       messages = shrinkMessages(messages, budget.historyBudget);
