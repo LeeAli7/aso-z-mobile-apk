@@ -8,7 +8,7 @@
  * файлы. Плюс список не перечитывался при возврате на экран.
  */
 import React, { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Platform, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect } from "@react-navigation/native";
 import { Directory, File } from "expo-file-system";
@@ -16,7 +16,7 @@ import * as Clipboard from "expo-clipboard";
 import { AppIcon } from "../design-system/components/AppIcon";
 import { fonts } from "../theme/tokens";
 import { useApp } from "../store/AppStore";
-import { ASO_ROOT, ensureAsoTree, requestStorageAccess, useStorageStatus } from "../core/storage";
+import { ASO_ROOT, asoUri, ensureAsoTreeDetailed, requestStorageAccess, refreshStorageStatus, useStorageStatus } from "../core/storage";
 import { useIsTablet } from "../layout/useIsTablet";
 
 type Entry = { name: string; dir: boolean; size: number };
@@ -55,11 +55,13 @@ export function StorageScreen({ navigation }: { navigation: any }) {
     setLoading(true);
     setError(null);
     try {
-      if (!ensureAsoTree()) {
-        throw new Error(`нет доступа к ${ASO_ROOT}`);
+      // Дерево создаём заранее, но неудачу не превращаем в «нет доступа»:
+      // показываем сырую причину, а листинг всё равно пробуем.
+      const tree = ensureAsoTreeDetailed();
+      const dir = new Directory(asoUri(path));
+      if (!dir.exists) {
+        throw new Error(tree.error ? `не удалось открыть ${path}: ${tree.error}` : `папка не найдена: ${path}`);
       }
-      const dir = new Directory(path);
-      if (!dir.exists) throw new Error(`папка не найдена: ${path}`);
       const items = dir.list().map((item) => {
         const isDir = item instanceof Directory;
         const size = isDir ? 0 : Number((item as File).size ?? 0);
@@ -86,7 +88,7 @@ export function StorageScreen({ navigation }: { navigation: any }) {
   const openFile = useCallback(async (full: string, name: string) => {
     setBusy(true);
     try {
-      const f = new File(full);
+      const f = new File(asoUri(full));
       if (!f.exists) throw new Error("файл исчез");
       if (f.size > PREVIEW_MAX_FILE) {
         setPreview({ name, full, text: `файл ${humanSize(f.size)} — предпросмотр доступен до 2 МБ`, binary: true });
@@ -114,7 +116,7 @@ export function StorageScreen({ navigation }: { navigation: any }) {
           style: "destructive",
           onPress: () => {
             try {
-              const target = dir ? new Directory(full) : new File(full);
+              const target = dir ? new Directory(asoUri(full)) : new File(asoUri(full));
               if (target.exists) target.delete();
             } catch (e: any) {
               Alert.alert("Не удалось удалить", String(e?.message || e));
@@ -170,7 +172,7 @@ export function StorageScreen({ navigation }: { navigation: any }) {
         </Pressable>
       </View>
 
-      {status?.state === "denied" && (
+      {status && (status.state === "denied" || (status.state === "unavailable" && Platform.OS === "android")) && (
         <View
           style={{
             marginHorizontal: 20,
@@ -184,14 +186,23 @@ export function StorageScreen({ navigation }: { navigation: any }) {
             paddingVertical: 12,
           }}
         >
-          <Text style={{ color: theme.text, fontSize: 14, fontWeight: "600" }}>Нет доступа к файлам ASO</Text>
-          <Text style={{ color: theme.dim, fontSize: 12.5, lineHeight: 18, marginTop: 5 }}>
-            Разрешение «Все файлы» отозвано — папки и файлы не читаются. Верните доступ, чтобы агент снова видел память и проекты.
+          <Text style={{ color: theme.text, fontSize: 14, fontWeight: "600" }}>
+            {status.state === "denied" ? "Нет доступа к файлам ASO" : "Хранилище недоступно"}
           </Text>
+          <Text style={{ color: theme.dim, fontSize: 12.5, lineHeight: 18, marginTop: 5 }}>
+            {status.state === "denied"
+              ? "Разрешение «Все файлы» отозвано — папки и файлы не читаются. Верните доступ, чтобы агент снова видел память и проекты."
+              : status.message}
+          </Text>
+          {status.state === "unavailable" && !!status.detail && (
+            <Text selectable style={{ color: theme.mute, fontSize: 10.5, lineHeight: 15, fontFamily: fonts.mono, marginTop: 8 }}>
+              {status.detail}
+            </Text>
+          )}
           <Pressable
-            onPress={() => void requestStorageAccess()}
+            onPress={() => (status.state === "denied" ? void requestStorageAccess() : void refreshStorageStatus(true))}
             accessibilityRole="button"
-            accessibilityLabel="Вернуть доступ к файлам"
+            accessibilityLabel={status.state === "denied" ? "Вернуть доступ к файлам" : "Проверить хранилище снова"}
             style={({ pressed }) => ({
               alignSelf: "flex-start",
               marginTop: 10,
@@ -203,7 +214,9 @@ export function StorageScreen({ navigation }: { navigation: any }) {
               borderColor: theme.border,
             })}
           >
-            <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600" }}>Вернуть доступ</Text>
+            <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600" }}>
+              {status.state === "denied" ? "Вернуть доступ" : "Проверить снова"}
+            </Text>
           </Pressable>
         </View>
       )}

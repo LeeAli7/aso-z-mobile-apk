@@ -6,7 +6,7 @@
  * Пути блоков [FILE: …] разрешаются только внутри ASO_ROOT.
  */
 import { Directory, File } from "expo-file-system";
-import { ASO_ROOT, ensureAsoTree } from "./storage";
+import { ASO_ROOT, asoUri, ensureAsoTree } from "./storage";
 
 /** Извлекает блоки [FILE:путь] ```lang …``` из ответа модели. */
 export function parseFileBlocks(text: string): { path: string; content: string }[] {
@@ -49,7 +49,7 @@ export function relativeAgentPath(full: string): string {
 
 function ensureDir(full: string): Directory {
   const parent = full.slice(0, full.lastIndexOf("/"));
-  const dir = new Directory(parent);
+  const dir = new Directory(asoUri(parent));
   if (!dir.exists) dir.create({ intermediates: true });
   return dir;
 }
@@ -69,7 +69,7 @@ export async function writeAgentFile(rel: string, content: string): Promise<stri
 /** Прочитать файл агента (только текст, с потолком размера). */
 export async function readAgentFile(rel: string, maxBytes = 200_000): Promise<string> {
   const full = resolveAgentPath(rel);
-  const f = new File(full);
+  const f = new File(asoUri(full));
   if (!f.exists) throw new Error(`файл не найден: ${relativeAgentPath(full)}`);
   if (typeof f.size === "number" && f.size > maxBytes) {
     throw new Error(`файл больше ${Math.round(maxBytes / 1024)} КБ: ${relativeAgentPath(full)}`);
@@ -80,7 +80,7 @@ export async function readAgentFile(rel: string, maxBytes = 200_000): Promise<st
 /** Удалить файл агента. */
 export async function deleteAgentFile(rel: string): Promise<void> {
   const full = resolveAgentPath(rel);
-  const f = new File(full);
+  const f = new File(asoUri(full));
   if (f.exists) f.delete();
 }
 
