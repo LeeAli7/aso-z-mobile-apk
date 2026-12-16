@@ -58,6 +58,7 @@ import { clearTurnNotifications, ensureNotifyPermission, notifyTurnDone, notifyT
 import { ModelInfo, streamChat, streamAgentChat, ChatMessage, ChatPart, AgentToolCall } from "../core/gateway";
 import { buildAttachmentParts } from "../core/attachments";
 import { speakText } from "../core/tts";
+import { voiceInputAvailable } from "../core/voice";
 import { sanitizeToolHistory } from "../core/history";
 import { suggestSessionTitle } from "../core/sessionTitle";
 import { setSessionTitleGetter, setSessionTitleSink } from "../core/tools";
@@ -745,6 +746,7 @@ const cornerStyle = useAnimatedStyle(() => ({
   // ── Голосовой ввод (expo-speech-recognition: Android SpeechRecognizer / iOS / web).
   // Транскрипт дописывается в поле, отправки без проверки нет.
   const [recording, setRecording] = useState(false);
+  const sttSupported = voiceInputAvailable();
   const recStarting = useRef(false);
   // Текст, который был в поле до старта записи. Android присылает interim-результат
   // ЦЕЛИКОМ на каждое обновление; дописывание «prev + txt» давало слова по 2-3 раза.
@@ -839,8 +841,8 @@ const cornerStyle = useAnimatedStyle(() => ({
   // Android часто отдаёт no-speech сразу после старта (микрофон ещё не открылся,
   // аудиофокус держит прошлая сессия). В этом случае не рвём запись, а
   // перезапускаем распознавание — иначе кнопка «отменяется» сама.
-  const sttStart = useCallback(() => {
-    const lang = state.lang === "en" ? "en-US" : "ru-RU";
+  const sttStart = useCallback((langOverride?: string) => {
+    const lang = langOverride || (state.lang === "en" ? "en-US" : "ru-RU");
     // В dev-клиенте нативного модуля может не быть (APK собран без него) —
     // тогда ExpoSpeechRecognitionModule приходит пустым и вызов падает.
     if (!ExpoSpeechRecognitionModule || typeof ExpoSpeechRecognitionModule.start !== "function") {
@@ -967,16 +969,11 @@ const cornerStyle = useAnimatedStyle(() => ({
     };
 
     try {
-      let voice = voiceCfgRef.current;
-      if (!voice) {
-        const { loadVoiceConfig } = await import("../core/voice");
-        voice = await loadVoiceConfig().catch(() => null);
-        voiceCfgRef.current = voice;
-      }
-      if (voice && !voice.sttEnabled) {
-        rollback("Голосовой ввод выключен в настройках");
-        return;
-      }
+      // Читаем конфиг на каждый старт: язык распознавания мог поменяться
+      // в настройках, пока экран чата оставался смонтированным.
+      const { loadVoiceConfig } = await import("../core/voice");
+      const voice = await loadVoiceConfig().catch(() => null);
+      voiceCfgRef.current = voice;
       // разрешение спрашиваем один раз за жизнь экрана
       if (permRef.current !== true) {
         const perm: any = await ExpoSpeechRecognitionModule.requestPermissionsAsync().catch(() => null);
@@ -993,7 +990,7 @@ const cornerStyle = useAnimatedStyle(() => ({
       if (since < 350) await new Promise((r) => setTimeout(r, 350 - since));
       if (!recOnRef.current) return; // успели остановить, пока шёл запрос
       sttRetry.current = 0;
-      sttStart();
+      sttStart(voice?.sttLang);
     } catch (e: any) {
       rollback(String(e?.message || e));
     } finally {
@@ -3169,7 +3166,7 @@ const cornerStyle = useAnimatedStyle(() => ({
               >
                 <AppIcon name="send" size={18} color={theme.onAccent} />
               </Pressable>
-            ) : (
+            ) : sttSupported ? (
               <Pressable
                 onPressIn={onMicPressIn}
                 onPress={onMicPress}
@@ -3195,7 +3192,7 @@ const cornerStyle = useAnimatedStyle(() => ({
                 ) : null}
                 <AppIcon name="mic" size={22} strokeWidth={2.2} color={recording ? theme.danger : theme.text} />
               </Pressable>
-            )}
+            ) : null}
             </View>
             {/* Live-режим: справа от микрофона. Как только в поле появился
                 текст — голос и live убираются целиком, а отправка встаёт
@@ -3847,18 +3844,16 @@ function Bubble({ msg, theme, t, onCopy, onShare, onEdit, onLongPress, showActio
                 <Pressable onPress={onCopy} accessibilityLabel="Копировать" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
                   <AppIcon name="copy" size={17} color={theme.dim} />
                 </Pressable>
-                {!user && (
-                  <Pressable
-                    onPress={async () => {
-                      const ok = await speakText(msg.content);
-                      if (!ok) showToast("err", "Озвучка выключена или недоступна в этой сборке");
-                    }}
-                    accessibilityLabel="Озвучить ответ"
-                    style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-                  >
-                    <AppIcon name="sound" size={18} color={theme.dim} />
-                  </Pressable>
-                )}
+                <Pressable
+                  onPress={async () => {
+                    const ok = await speakText(msg.content);
+                    if (!ok) showToast("err", "Озвучка недоступна в этой сборке");
+                  }}
+                  accessibilityLabel="Озвучить сообщение"
+                  style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+                >
+                  <AppIcon name="sound" size={18} color={theme.dim} />
+                </Pressable>
                 <Pressable onPress={onShare} accessibilityLabel="Поделиться" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
                   <AppIcon name="share" size={17} color={theme.dim} />
                 </Pressable>
@@ -4038,6 +4033,7 @@ function MsgMenu({
     ...(canEdit ? [{ key: "edit", label: "Изменить", icon: "edit" as AppIconName, danger: false }] : []),
     ...(canRetry ? [{ key: "retry", label: "Повторить", icon: "refresh" as AppIconName, danger: false }] : []),
     { key: "copy", label: "Копировать", icon: "copy" as AppIconName, danger: false },
+    { key: "speak", label: "Озвучить", icon: "sound" as AppIconName, danger: false },
     { key: "share", label: "Поделиться", icon: "share" as AppIconName, danger: false },
     { key: "del", label: "Удалить", icon: "delete" as AppIconName, danger: true },
   ];
@@ -4056,6 +4052,11 @@ function MsgMenu({
     if (key === "edit") onEdit(m);
     else if (key === "retry") onRetry(m);
     else if (key === "copy") onCopy(m);
+    else if (key === "speak") {
+      void speakText(m.content).then((ok) => {
+        if (!ok) showToast("err", "Озвучка недоступна в этой сборке");
+      });
+    }
     else if (key === "share") onShare(m);
     else onDelete(m);
   };

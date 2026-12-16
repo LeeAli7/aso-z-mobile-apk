@@ -52,11 +52,10 @@ export function speakableText(raw: string): string {
   return s;
 }
 
-/** Озвучить текст. force=true игнорирует выключатель (кнопка «Проверить»). */
-export async function speakText(text: string, opts?: { force?: boolean; cfg?: VoiceConfig }): Promise<boolean> {
+/** Озвучить текст. Озвучка всегда по явному действию: меню/кнопка/тест. */
+export async function speakText(text: string, opts?: { cfg?: VoiceConfig }): Promise<boolean> {
   if (!ttsAvailable()) return false;
   const cfg = opts?.cfg ?? (await loadVoiceConfig());
-  if (!cfg.ttsEnabled && !opts?.force) return false;
   const body = speakableText(text);
   if (!body) return false;
   try {

@@ -50,7 +50,6 @@ import { IconButton } from "../design-system/components/IconButton";
 const PREFS = {
   approvals: "aso_approvals_mode",
   compression: "aso_compression",
-  sttEnabled: "aso_stt_enabled",
   memoryEnabled: "aso_memory_enabled",
   redactSecrets: "aso_redact_secrets",
   delegationMax: "aso_delegation_max",
@@ -58,7 +57,6 @@ const PREFS = {
 const PREF_DEFAULTS = {
   approvals: "smart",
   compression: "1",
-  sttEnabled: "0",
   memoryEnabled: "1",
   redactSecrets: "1",
   delegationMax: "2",
@@ -81,14 +79,6 @@ async function loadPrefs(): Promise<Record<string, string>> {
       const v = await AsyncStorage.getItem((PREFS as any)[name]);
       if (v !== null && v !== undefined) out[name] = v;
     }
-  } catch {}
-  // Экран показывал дефолты, даже если движок голоса хранит другое:
-  // источник правды для STT — core/voice, а не локальный PREF.
-  try {
-    const { loadVoiceConfig } = await import("../core/voice");
-    const vc = await loadVoiceConfig();
-    out.voiceInput = vc.sttEnabled ? "1" : "0";
-    out.sttLang = vc.sttLang;
   } catch {}
   return out;
 }
@@ -303,7 +293,6 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
     else if (name === "compression") void saveAgentConfig({ compressionEnabled: value !== "0" });
     else if (name === "memoryEnabled") void saveAgentConfig({ memoryEnabled: value !== "0" });
     else if (name === "delegationMax") void saveAgentConfig({ maxConcurrentChildren: parseInt(value, 10) || 2 });
-    else if (name === "sttEnabled") void saveVoiceConfig({ sttEnabled: value === "1" });
     else if (name === "redactSecrets") void saveSecurity({ redactSecrets: value === "1" });
   }, []);
 
@@ -392,7 +381,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
     { key: "account", title: t("grp_acc"), sub: isSynced ? `@${state.profile?.username}` : t("not_connected"), icon: "send" },
     { key: "agent", title: t("grp_agent"), sub: `${prefs.approvals}`, icon: "bolt" },
     { key: "appearance", title: t("grp_appearance"), sub: `${state.theme} · ${state.lang}`, icon: "eye" },
-    { key: "voice", title: t("grp_voice"), sub: prefs.sttEnabled === "1" ? "STT вкл" : "STT выкл", icon: "mic" },
+    { key: "voice", title: t("grp_voice"), sub: voiceCfg ? `${voiceCfg.sttLang} · ${voiceCfg.ttsRate}×` : "—", icon: "mic" },
     { key: "memory", title: t("grp_memory"), sub: prefs.memoryEnabled === "1" ? t("connected") : t("not_connected"), icon: "bulb" },
     { key: "security", title: t("grp_security"), sub: prefs.redactSecrets === "1" ? t("connected") : t("not_connected"), icon: "check-circle" },
     { key: "data", title: t("grp_data"), sub: t("subscription"), icon: "box" },
@@ -664,33 +653,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
         {/* ── Голос (Hermes stt/tts) ── */}
         {dept === "voice" && (
           <View style={{ borderRadius: 20, borderWidth: 1, borderColor: theme.border, overflow: "hidden" }}>
-            <View style={{ paddingHorizontal: 14, paddingVertical: 10, backgroundColor: theme.surface, flexDirection: "row", alignItems: "center" }}>
-              <Text style={{ color: theme.text, fontSize: 13.5, flex: 1 }}>{t("stt_enabled")}</Text>
-              <Toggle
-                value={prefs.sttEnabled === "1"}
-                onChange={(v) => {
-                  setPref("sttEnabled", v ? "1" : "0");
-                  void patchVoice({ sttEnabled: v });
-                }}
-                theme={theme}
-              />
-            </View>
-            <DeptDivider theme={theme} />
-
-            <View style={{ paddingHorizontal: 14, paddingVertical: 10, backgroundColor: theme.surface, flexDirection: "row", alignItems: "center" }}>
-              <View style={{ flex: 1, paddingRight: 10 }}>
-                <Text style={{ color: theme.text, fontSize: 13.5 }}>Озвучивать ответы</Text>
-                <Text style={{ color: theme.dim, fontSize: 11.5, marginTop: 2 }}>Кнопка динамика под ответом агента</Text>
-              </View>
-              <Toggle
-                value={!!voiceCfg?.ttsEnabled}
-                onChange={(v) => void patchVoice({ ttsEnabled: v })}
-                theme={theme}
-              />
-            </View>
-            <DeptDivider theme={theme} />
-
-            <View style={{ padding: 14, backgroundColor: theme.surface, opacity: voiceCfg?.ttsEnabled ? 1 : 0.5 }}>
+            <View style={{ padding: 14, backgroundColor: theme.surface }}>
               <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 8 }}>Голос</Text>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                 <Chip
@@ -724,8 +687,23 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
                   />
                 ))}
               </View>
-
-              <View style={{ height: 12 }} />
+            </View>
+            <DeptDivider theme={theme} />
+            <View style={{ padding: 14, backgroundColor: theme.surface }}>
+              <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 8 }}>Язык распознавания</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {([["ru-RU", "Русский"], ["en-US", "English"]] as const).map(([code, label]) => (
+                  <Chip
+                    key={code}
+                    label={label}
+                    active={(voiceCfg?.sttLang || "ru-RU") === code}
+                    onPress={() => void patchVoice({ sttLang: code, ttsLang: code })}
+                  />
+                ))}
+              </View>
+            </View>
+            <DeptDivider theme={theme} />
+            <View style={{ padding: 14, backgroundColor: theme.surface }}>
               <Button
                 title="Проверить голос"
                 variant="ghost"
@@ -734,8 +712,11 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
                     showToast("err", "Озвучка появится после пересборки dev-клиента");
                     return;
                   }
-                  const cfg = { ...(voiceCfg || (await loadVoiceConfig())), ttsEnabled: true };
-                  const ok = await speakText("Привет. Это голос Aso. Скорость и голос можно поменять здесь.", { force: true, cfg });
+                  const cfg = voiceCfg || (await loadVoiceConfig());
+                  const sample = cfg.sttLang.startsWith("en")
+                    ? "Hello. This is the Aso voice. You can change voice and speed here."
+                    : "Привет. Это голос Aso. Голос и скорость можно поменять здесь.";
+                  const ok = await speakText(sample, { cfg });
                   if (!ok) showToast("err", "Не удалось запустить синтез речи");
                 }}
               />

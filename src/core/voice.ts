@@ -13,12 +13,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 
 export interface VoiceConfig {
-  /** Голосовой ввод включён. */
-  sttEnabled: boolean;
   /** Язык распознавания. */
   sttLang: string;
-  /** Озвучка ответов. */
-  ttsEnabled: boolean;
   /** Язык/голос синтеза. */
   ttsLang: string;
   /** Конкретный голос устройства (identifier), пусто — системный по языку. */
@@ -29,15 +25,8 @@ export interface VoiceConfig {
 
 const KEY = "aso_voice_config";
 
-/** Legacy-ключи SettingsScreen (Фаза 1: единый стор читает их, пока UI на них пишет). */
-const LEGACY_KEYS = {
-  sttEnabled: "aso_stt_enabled",
-} as const;
-
 export const DEFAULT_VOICE_CONFIG: VoiceConfig = {
-  sttEnabled: true,
   sttLang: "ru-RU",
-  ttsEnabled: false,
   ttsLang: "ru-RU",
   ttsVoice: "",
   ttsRate: 1.0,
@@ -50,12 +39,6 @@ export async function loadVoiceConfig(): Promise<VoiceConfig> {
     if (raw) {
       try {
         Object.assign(base, JSON.parse(raw));
-      } catch {}
-    } else {
-      // JSON-конфига нет — подхватываем legacy-флаг UI.
-      try {
-        const se = await AsyncStorage.getItem(LEGACY_KEYS.sttEnabled);
-        if (se !== null) base.sttEnabled = se !== "0";
       } catch {}
     }
     return base;
@@ -71,10 +54,6 @@ export async function saveVoiceConfig(patch: Partial<VoiceConfig>): Promise<Voic
   if (next.ttsRate > 2.0) next.ttsRate = 2.0;
   try {
     await AsyncStorage.setItem(KEY, JSON.stringify(next));
-  } catch {}
-  // Фаза 1: зеркалим stt-флаг в legacy-ключ — UI видит то же.
-  try {
-    await AsyncStorage.setItem(LEGACY_KEYS.sttEnabled, next.sttEnabled ? "1" : "0");
   } catch {}
   return next;
 }
