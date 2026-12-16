@@ -28,7 +28,8 @@ import { Lang } from "../i18n";
 import { TextField, PrimaryButton } from "../components/ui";
 import { requestSync, pollSync, fetchProfile } from "../core/sync";
 import { saveAgentConfig } from "../core/agentConfig";
-import { saveVoiceConfig } from "../core/voice";
+import { saveVoiceConfig, loadVoiceConfig, VoiceConfig } from "../core/voice";
+import { listTtsVoices, speakText, ttsAvailable, TtsVoice } from "../core/tts";
 import { DEFAULT_SECURITY_CONFIG, loadSecurity, saveSecurity, SecurityConfig } from "../core/security";
 import { exportBackupToFile, importBackupFromFile, wipeAllData } from "../core/backup";
 import * as Clipboard from "expo-clipboard";
@@ -200,6 +201,24 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   // пресеты агента (локальный стор до движка agent-config)
   const [prefs, setPrefs] = useState<Record<string, string>>(PREF_DEFAULTS);
   useEffect(() => { void loadPrefs().then(setPrefs); }, []);
+
+  // ── Голос: TTS-конфиг из core/voice (один источник с кнопкой у ответа).
+  const [voiceCfg, setVoiceCfg] = useState<VoiceConfig | null>(null);
+  const [voices, setVoices] = useState<TtsVoice[]>([]);
+
+  const refreshVoice = useCallback(async () => {
+    const vc = await loadVoiceConfig();
+    setVoiceCfg(vc);
+    setVoices(await listTtsVoices(vc.ttsLang.slice(0, 2)));
+  }, []);
+
+  useEffect(() => { void refreshVoice(); }, [refreshVoice]);
+
+  const patchVoice = useCallback(async (patch: Partial<VoiceConfig>) => {
+    const next = await saveVoiceConfig(patch);
+    setVoiceCfg(next);
+    if (patch.ttsLang) setVoices(await listTtsVoices(next.ttsLang.slice(0, 2)));
+  }, []);
 
   // ── Память и навыки: переехали из отдельного AgentSettings.
   const [memoryText, setMemoryText] = useState("");
@@ -649,16 +668,82 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
               <Text style={{ color: theme.text, fontSize: 13.5, flex: 1 }}>{t("stt_enabled")}</Text>
               <Toggle
                 value={prefs.sttEnabled === "1"}
-                onChange={(v) => setPref("sttEnabled", v ? "1" : "0")}
+                onChange={(v) => {
+                  setPref("sttEnabled", v ? "1" : "0");
+                  void patchVoice({ sttEnabled: v });
+                }}
                 theme={theme}
               />
             </View>
             <DeptDivider theme={theme} />
-            <View style={{ padding: 14, backgroundColor: theme.surface }}>
-              <Text style={{ color: theme.dim, fontSize: 12.5, lineHeight: 18 }}>
-                Распознавание идёт системным движком Android — выбор облачного провайдера
-                не поддерживается, поэтому выключателя провайдера здесь нет.
-              </Text>
+
+            <View style={{ paddingHorizontal: 14, paddingVertical: 10, backgroundColor: theme.surface, flexDirection: "row", alignItems: "center" }}>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={{ color: theme.text, fontSize: 13.5 }}>Озвучивать ответы</Text>
+                <Text style={{ color: theme.dim, fontSize: 11.5, marginTop: 2 }}>Кнопка динамика под ответом агента</Text>
+              </View>
+              <Toggle
+                value={!!voiceCfg?.ttsEnabled}
+                onChange={(v) => void patchVoice({ ttsEnabled: v })}
+                theme={theme}
+              />
+            </View>
+            <DeptDivider theme={theme} />
+
+            <View style={{ padding: 14, backgroundColor: theme.surface, opacity: voiceCfg?.ttsEnabled ? 1 : 0.5 }}>
+              <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 8 }}>Голос</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                <Chip
+                  label="Системный"
+                  active={!voiceCfg?.ttsVoice}
+                  onPress={() => void patchVoice({ ttsVoice: "" })}
+                />
+                {voices.slice(0, 8).map((v) => (
+                  <Chip
+                    key={v.id}
+                    label={v.name.length > 22 ? v.name.slice(0, 22) + "…" : v.name}
+                    active={voiceCfg?.ttsVoice === v.id}
+                    onPress={() => void patchVoice({ ttsVoice: v.id })}
+                  />
+                ))}
+              </View>
+              {voices.length === 0 && (
+                <Text style={{ color: theme.mute, fontSize: 11.5, marginTop: 6 }}>
+                  Android не отдал список голосов — останется системный.
+                </Text>
+              )}
+
+              <Text style={{ color: theme.text, fontSize: 13.5, marginTop: 14, marginBottom: 8 }}>Скорость: {voiceCfg?.ttsRate ?? 1.0}×</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => (
+                  <Chip
+                    key={r}
+                    label={`${r}×`}
+                    active={(voiceCfg?.ttsRate ?? 1) === r}
+                    onPress={() => void patchVoice({ ttsRate: r })}
+                  />
+                ))}
+              </View>
+
+              <View style={{ height: 12 }} />
+              <Button
+                title="Проверить голос"
+                variant="ghost"
+                onPress={async () => {
+                  if (!ttsAvailable()) {
+                    showToast("err", "Озвучка появится после пересборки dev-клиента");
+                    return;
+                  }
+                  const cfg = { ...(voiceCfg || (await loadVoiceConfig())), ttsEnabled: true };
+                  const ok = await speakText("Привет. Это голос Aso. Скорость и голос можно поменять здесь.", { force: true, cfg });
+                  if (!ok) showToast("err", "Не удалось запустить синтез речи");
+                }}
+              />
+              {!ttsAvailable() && (
+                <Text style={{ color: theme.warn, fontSize: 11.5, marginTop: 8, lineHeight: 16 }}>
+                  expo-speech установлен, но нативный модуль появится только после пересборки dev-клиента.
+                </Text>
+              )}
             </View>
           </View>
         )}

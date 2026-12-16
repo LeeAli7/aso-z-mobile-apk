@@ -57,6 +57,7 @@ import { trace, traceErr } from "../core/trace";
 import { clearTurnNotifications, ensureNotifyPermission, notifyTurnDone, notifyTurnFailed } from "../core/agentNotify";
 import { ModelInfo, streamChat, streamAgentChat, ChatMessage, ChatPart, AgentToolCall } from "../core/gateway";
 import { buildAttachmentParts } from "../core/attachments";
+import { speakText } from "../core/tts";
 import { sanitizeToolHistory } from "../core/history";
 import { suggestSessionTitle } from "../core/sessionTitle";
 import { setSessionTitleGetter, setSessionTitleSink } from "../core/tools";
@@ -3846,6 +3847,18 @@ function Bubble({ msg, theme, t, onCopy, onShare, onEdit, onLongPress, showActio
                 <Pressable onPress={onCopy} accessibilityLabel="Копировать" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
                   <AppIcon name="copy" size={17} color={theme.dim} />
                 </Pressable>
+                {!user && (
+                  <Pressable
+                    onPress={async () => {
+                      const ok = await speakText(msg.content);
+                      if (!ok) showToast("err", "Озвучка выключена или недоступна в этой сборке");
+                    }}
+                    accessibilityLabel="Озвучить ответ"
+                    style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+                  >
+                    <AppIcon name="sound" size={18} color={theme.dim} />
+                  </Pressable>
+                )}
                 <Pressable onPress={onShare} accessibilityLabel="Поделиться" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
                   <AppIcon name="share" size={17} color={theme.dim} />
                 </Pressable>

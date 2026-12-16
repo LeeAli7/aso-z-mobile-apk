@@ -16,6 +16,7 @@ export const APP_ICON_NAMES = [
   "plus",
   "send",
   "mic",
+  "sound",
   "live",
   "folder",
   "settings",
