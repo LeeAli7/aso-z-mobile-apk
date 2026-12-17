@@ -52,6 +52,7 @@ import {
   isSessionRunStale,
   listRunningSessionIds,
   listSessionRuns,
+  setSessionRunCancelPaint,
   setSessionRunController,
   setSessionRunToolBusy,
   startSessionRun,
@@ -1374,6 +1375,11 @@ const cornerStyle = useAnimatedStyle(() => ({
     return () => clearInterval(iv);
   }, [dispatch, finishRun, t]);
 
+  // Экран ушёл — отложенные отрисовки текста больше некому делать.
+  useEffect(() => () => {
+    for (const run of listSessionRuns()) run.cancelPaint?.();
+  }, []);
+
   // Агент переименовывает текущую сессию инструментом rename_session:
   // имя считается ручным и автонеймом больше не перебивается.
   useEffect(() => {
@@ -1749,6 +1755,11 @@ const cornerStyle = useAnimatedStyle(() => ({
       let textId: string | null = null;
       let agentTokAt = 0;
       let agentTokTimer: ReturnType<typeof setTimeout> | null = null;
+      let finalized = false;
+      const cancelPaint = () => {
+        if (agentTokTimer) { clearTimeout(agentTokTimer); agentTokTimer = null; }
+      };
+      setSessionRunCancelPaint(sid, cancelPaint);
       // финальный ответ уже заякорен: показываем его начало и не тянем вниз
       let anchored = false;
       const toolIds: string[] = [];
@@ -1767,7 +1778,8 @@ const cornerStyle = useAnimatedStyle(() => ({
       // поэтому текст агента всегда остаётся на своём месте в цепочке.
       streamStatsRef.current[sid] = { tok: 0, first: 0 };
       const onToken = (tok: string) => {
-        if (getRun(sid).stop) return;
+        if (finalized || getRun(sid).stop) return;
+        if (getRun(sid).runId !== runId) return;
         const st = streamStatsRef.current[sid];
         if (st && !st.first) {
           st.first = Date.now();
@@ -1779,13 +1791,17 @@ const cornerStyle = useAnimatedStyle(() => ({
         textAcc += tok;
         // как и в обычном пути: экран не чаще ~18 раз в секунду, иначе
         // каждый токен перерисовывал весь чат и интерфейс подвисал
+        // Пузырь создаём синхронно на первом токене. Таймеру остаётся только
+        // UPDATE_MSG: отложенный колбэк после финала/Стопа больше не может
+        // создать второй пузырь с уже накопленным textAcc.
+        if (!textId) {
+          textId = genId();
+          dispatch({ type: "ADD_MSG", sessionId: sid, msg: { id: textId, role: "assistant", content: textAcc, streaming: true } });
+        }
         const paintText = () => {
-          if (!textId) {
-            textId = genId();
-            dispatch({ type: "ADD_MSG", sessionId: sid, msg: { id: textId, role: "assistant", content: textAcc, streaming: true } });
-          } else {
-            dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: textId, patch: { content: textAcc } });
-          }
+          if (finalized || getRun(sid).stop || getRun(sid).runId !== runId) return;
+          if (!textId) return;
+          dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: textId, patch: { content: textAcc } });
           // Итоговый ответ после инструментов: как только текста набралось на
           // пару строк — показываем его НАЧАЛО и отпускаем автоскролл.
           // Короткие «сейчас проверю» перед следующим вызовом не заякоривают.
@@ -1805,6 +1821,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         } else if (!agentTokTimer) {
           agentTokTimer = setTimeout(() => {
             agentTokTimer = null;
+            if (finalized || getRun(sid).stop || getRun(sid).runId !== runId) return;
             agentTokAt = Date.now();
             paintText();
           }, 33);
@@ -1872,7 +1889,8 @@ const cornerStyle = useAnimatedStyle(() => ({
         if (thinkId) { closeMsg(thinkId); thinkId = null; } // думалка закрыта — следующая будет НОВЫМ блоком (t6)
         // Текст, закрытый перед tool-вызовом, уже показан отдельным пузырём —
         // сбрасываем накопление, иначе он дублируется в финальном ответе.
-        if (textId) { closeMsg(textId); textId = null; textAcc = ""; }
+        cancelPaint();
+        if (textId) { closeMsg(textId, { content: textAcc }); textId = null; textAcc = ""; }
         acc = "";
         const tid = genId();
         toolIds.push(tid);
@@ -1911,6 +1929,9 @@ const cornerStyle = useAnimatedStyle(() => ({
       };
       // Финал: FILE-запись (проекты, plain-путь), [CMD:] фолбэк, закрытие стриминга.
       const finalize = async (clean: string) => {
+        if (finalized) return;
+        finalized = true;
+        cancelPaint();
         // Ход дошёл до конца — сообщение больше не «в полёте».
         dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: opts?.resumeMsgId ?? userMsgId, patch: { pending: false } });
         if (getRun(sid).stop && !clean) {
@@ -2000,6 +2021,9 @@ const cornerStyle = useAnimatedStyle(() => ({
         finishRun(sid, runId);
       };
       const onError = (err: string, partial?: any[]) => {
+        if (finalized) return;
+        finalized = true;
+        cancelPaint();
         if (getRun(sid).stop) { finishRun(sid, runId); return; } // abort по Стоп — не показываем ошибку
         if (/^aborted$/i.test(String(err ?? "").trim())) { finishRun(sid, runId); return; } // это сторож, он объяснит сам
         closeMsg(thinkId);
