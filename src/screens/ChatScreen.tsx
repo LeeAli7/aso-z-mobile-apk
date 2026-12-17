@@ -2,7 +2,7 @@
  * Чат — основной экран. Прямой канал к провайдеру (core/gateway).
  * Сессии выезжают снизу (bottom sheet), модели — тоже sheet.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Animated,
   BackHandler,
@@ -43,6 +43,22 @@ import { WaitLabel } from "../components/WaitLabel";
 import { CodeSheet, ChainSheet } from "../components/TurnSheets";
 import { RetryBar } from "../components/RetryBar";
 import { toolsToFail } from "../core/turnState";
+import {
+  beatSessionRun,
+  finishSessionRun,
+  getSessionRun,
+  getSessionRunsVersion,
+  isSessionRunActive,
+  isSessionRunStale,
+  listRunningSessionIds,
+  listSessionRuns,
+  setSessionRunController,
+  setSessionRunToolBusy,
+  startSessionRun,
+  stopSessionRun,
+  subscribeSessionRuns,
+  type SessionRun,
+} from "../core/sessionRuns";
 import type { RetryInfo } from "../core/gateway";
 import { DEFAULT_PREFS, clampCtx, ensureAutoPrefs, loadPrefs, prefsKey, savePrefs, type ModelPrefs } from "../core/modelPrefs";
 import { loadMeta, peekMeta, type ModelMeta } from "../core/modelMeta";
@@ -163,77 +179,51 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const [text, setText] = useState("");
   // Стриминг — per-session: каждая сессия отвечает независимо, переключение
   // на другую сессию не блокирует и не рвёт текущий ответ.
-  const [streamingSessions, setStreamingSessions] = useState<Record<string, boolean>>({});
-  const streamingRef = useRef<Record<string, boolean>>({});
-  // Стоп/abort — тоже per-session (кнопка «Стоп» останавливает только активную).
-  const runStateRef = useRef<Record<string, { stop: boolean; ctrl: AbortController | null }>>({});
-  const getRun = (sid: string) => {
-    if (!runStateRef.current[sid]) runStateRef.current[sid] = { stop: false, ctrl: null };
-    return runStateRef.current[sid];
-  };
-  // Последняя «жизненная» отметка стрима: токен, размышление, вызов
-  // инструмента, прогресс команды. Нужна, чтобы застрявший флаг (запрос упал
-  // так, что onError не позвали) не блокировал чат навсегда: с ним
-  // sendText молча выходит, и сообщение пользователя просто НЕ появляется.
+  // Единый реестр ходов агента: статус в чате, списке сессий, окнах и
+  // фоновой шторке читается только из него. Метки сообщений — отображение,
+  // а не источник истины.
+  const runsVersion = useSyncExternalStore(subscribeSessionRuns, getSessionRunsVersion, getSessionRunsVersion);
   const lastBeatRef = useRef<Record<string, number>>({});
-  // инструмент выполняется прямо сейчас — тишина в это время нормальна
-  const toolBusyRef = useRef<Record<string, boolean>>({});
   // почему оборвали: «провайдер молчит», а не «aborted» в плашке
   const stallReasonRef = useRef<Record<string, string>>({});
+  const STREAM_STALE_MS = 180_000;
   const beat = (sid: string) => {
     lastBeatRef.current[sid] = Date.now();
+    beatSessionRun(sid);
   };
-  const STREAM_STALE_MS = 180_000;
-  const isStreaming = (sid?: string | null) => {
-    if (!sid || !streamingRef.current[sid]) return false;
-    const last = lastBeatRef.current[sid] ?? 0;
-    const run = runStateRef.current[sid];
-    // Живой стрим всегда держит контроллер. Нет контроллера (или он уже
-    // прерван) и 5 секунд тишины — флаг осиротел, снимаем сразу, не ждём три
-    // минуты: иначе первое же сообщение после сбоя просто не отправится.
-    const noCtrl = !run?.ctrl || run.ctrl.signal.aborted;
-    if ((noCtrl && last && Date.now() - last > 5_000) || (last && Date.now() - last > STREAM_STALE_MS)) {
-      // три минуты ни одного события — это не работа, а мёртвый флаг.
-      // Причину кладём заранее: иначе ход обрывается молча, без плашки.
-      stallReasonRef.current[sid] = t("stalled_error");
-      streamingRef.current[sid] = false;
-      const r = runStateRef.current[sid];
-      if (r) {
-        r.stop = true;
-        try { r.ctrl?.abort(); } catch {}
-        r.ctrl = null;
-      }
-      return false;
-    }
+  const idleRun: SessionRun = {
+    sessionId: "",
+    runId: "",
+    phase: "streaming",
+    startedAt: 0,
+    lastBeat: 0,
+    controller: null,
+    stop: false,
+    toolBusy: false,
+    cancelPaint: null,
+  };
+  const getRun = (sid: string): SessionRun => getSessionRun(sid) ?? idleRun;
+  const isStreaming = (sid?: string | null) => isSessionRunActive(sid);
+  const finishRun = useCallback((sid: string, runId?: string) => {
+    const done = finishSessionRun(sid, runId);
+    if (!done) return false;
+    unregisterBg("stream:" + sid);
+    // Идемпотентный финал: снимаем и флаги сообщений, и висящие toolState,
+    // и pending у вопроса. Повторный вызов сюда уже не попадает.
+    dispatch({ type: "FINISH_SESSION_RUN", sessionId: sid });
+    setRetry(null);
+    setStep(null);
+    setToolNote(null);
     return true;
-  };
-
-  // Фон. Раньше здесь был сторож: вернулись из фона, 3 с без событий → рвём
-  // запрос. Это и убивало здоровые ходы: модель думает молча, а мы уже
-  // обрывали соединение. Теперь процесс на время работы держит foreground-
-  // служба (см. эффект ниже), а мёртвый сокет ловят таймауты заголовков и
-  // чанков из core/timeouts.ts — они не зависят от того, спит приложение или нет.
-  const markStreaming = (sid: string, on: boolean) => {
-    streamingRef.current[sid] = on;
-    if (on) beat(sid);
-    else delete lastBeatRef.current[sid];
-    setStreamingSessions((p) => ({ ...p, [sid]: on }));
-    // Основной агент — НЕ фоновая задача: ни в счётчике, ни в шторке.
-    // Индикатор и окно процессов показывают только реальный фон
-    // (рантайм, субагенты, расписание).
-    // единый реестр фоновых: индикатор и кнопка «стоп» видят стрим из движка
-    if (on) {
-      registerBg("stream", "stream:" + sid, "Ответ агента", () => {
-        const r = runStateRef.current[sid];
-        if (r) {
-          r.stop = true;
-          try { r.ctrl?.abort(); } catch {}
-        }
-      });
-    } else {
-      unregisterBg("stream:" + sid);
-    }
-  };
+  }, [dispatch]);
+  const beginRun = useCallback((sid: string) => {
+    const run = startSessionRun(sid);
+    unregisterBg("stream:" + sid);
+    registerBg("stream", "stream:" + sid, "Ответ агента", () => {
+      stopSessionRun(sid);
+    });
+    return run.runId;
+  }, []);
   const [msgMenuTarget, setMsgMenuTarget] = useState<Msg | null>(null);
   const [msgMenuAt, setMsgMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [renameTarget, setRenameTarget] = useState<Session | null>(null);
@@ -1314,12 +1304,11 @@ const cornerStyle = useAnimatedStyle(() => ({
     if (!active) return false;
     const last = active.messages[active.messages.length - 1] as any;
     if (!last) return false;
-    // «живой» ход: либо в реестре стримов, либо у самого сообщения флаг streaming
-    const live = isStreaming(active.id) || !!last.streaming;
-    if (!live) return false;
+    // «живой» ход — только запись в реестре
+    if (!isStreaming(active.id)) return false;
     if (last.role === "user") return true; // ответ ещё не начался
     return !last.content; // размышление/команда уже есть, текста ещё нет
-  }, [active, streamingSessions]);
+  }, [active, runsVersion]);
 
   // ── Автоназвание сессии ──
   // Имя ставится уже после первой пары реплик и уточняется на второй и третьей:
@@ -1338,7 +1327,7 @@ const cornerStyle = useAnimatedStyle(() => ({
     if (s.messages.some((m) => m.streaming)) return;
     if (!s.messages.some((m) => m.role === "assistant" && m.content)) return;
     titleTried.current.add(key);
-    if (getRun(s.id).ctrl) return; // ход ещё идёт
+    if (getRun(s.id).controller) return; // ход ещё идёт
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 20000);
     void (async () => {
@@ -1346,7 +1335,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         // Имя даём в самом конце хода: сначала ответ, инструменты, отправка —
         // и только потом один запрос на название. Не отнимаем квоту у ответа.
         await new Promise((r) => setTimeout(r, 2500));
-        if (getRun(s.id).ctrl) return; // за это время начался новый ход
+        if (getRun(s.id).controller) return; // за это время начался новый ход
         const { recentlyRateLimited } = await import("../core/gateway");
         if (recentlyRateLimited(45000)) return; // только что упёрлись в лимит — не добиваем
         const title = await suggestSessionTitle(model, s.messages as any, ctrl.signal);
@@ -1360,6 +1349,30 @@ const cornerStyle = useAnimatedStyle(() => ({
 
   const sessionsRef = useRef(state.sessions);
   sessionsRef.current = state.sessions;
+
+  // Сторож реестра: раньше он жил внутри isStreaming (то есть в рендере) и
+  // чистил только ref. Теперь тикает отдельно и закрывает ход целиком —
+  // запись реестра, фон, флаги сообщений, toolState и pending.
+  useEffect(() => {
+    const reap = () => {
+      const now = Date.now();
+      for (const run of listSessionRuns()) {
+        if (!isSessionRunStale(run, now, STREAM_STALE_MS)) continue;
+        const sid = run.sessionId;
+        stallReasonRef.current[sid] = t("stalled_error");
+        stopSessionRun(sid);
+        finishRun(sid, run.runId);
+        const msgs = sessionsRef.current.find((s) => s.id === sid)?.messages ?? [];
+        const pendingUser = [...msgs].reverse().find((m) => m.role === "user" && m.pending);
+        if (pendingUser) {
+          dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: pendingUser.id, patch: { failed: true, pending: false } });
+        }
+        showError(t("stalled_error"));
+      }
+    };
+    const iv = setInterval(reap, 1_000);
+    return () => clearInterval(iv);
+  }, [dispatch, finishRun, t]);
 
   // Агент переименовывает текущую сессию инструментом rename_session:
   // имя считается ручным и автонеймом больше не перебивается.
@@ -1634,8 +1647,11 @@ const cornerStyle = useAnimatedStyle(() => ({
         return;
       }
 
-      markStreaming(sid, true);
-      getRun(sid).stop = false;
+      const runId = beginRun(sid);
+      // контроллер заводим сразу: подготовка вложений может идти дольше 5 с,
+      // и сторож не должен принять её за осиротевший ход
+      const ctrl = new AbortController();
+      setSessionRunController(sid, ctrl);
       // отправил сообщение — принудительно вниз, даже если читал историю выше.
       // При продолжении обрывка НЕ дёргаем: человек остаётся там, где смотрел.
       if (!resume) stickBottom(true);
@@ -1646,6 +1662,7 @@ const cornerStyle = useAnimatedStyle(() => ({
       // сообщение пользователя не появлялось в чате вообще (лечилось только
       // новым чатом). Теперь флаг снимается в любом случае.
       let wd: ReturnType<typeof setInterval> | null = null;
+      let finalizePromise: Promise<void> | null = null;
       try {
       const cur = state.sessions.find((s) => s.id === sid);
       // ВАЖНО: включаем текущее сообщение в историю — иначе модель не видит вопрос.
@@ -1739,8 +1756,6 @@ const cornerStyle = useAnimatedStyle(() => ({
       const written: string[] = [];
       const usedTools = new Set<string>();
       let hadToolError = false;
-      const ctrl = new AbortController();
-      getRun(sid).ctrl = ctrl;
       turnT0Ref.current[sid] = Date.now();
 
       const closeMsg = (id: string | null, patch: Record<string, unknown> = {}) => {
@@ -1848,7 +1863,7 @@ const cornerStyle = useAnimatedStyle(() => ({
           const key = TOOL_STEP[call.name];
           if (key) setStep({ sid, label: t(key as Parameters<typeof t>[0]) });
         }
-        toolBusyRef.current[sid] = true;
+        setSessionRunToolBusy(sid, true);
         let label = "выполняю " + call.name;
         try {
           const a = JSON.parse(call.arguments || "{}");
@@ -1878,7 +1893,7 @@ const cornerStyle = useAnimatedStyle(() => ({
       // Тул завершён: гасим пульсацию, показываем результат.
       const onToolResult = (_call: AgentToolCall, ok: boolean, result: string, brokenCall?: boolean) => {
         beat(sid);
-        toolBusyRef.current[sid] = false;
+        setSessionRunToolBusy(sid, false);
         if (getRun(sid).stop) return;
         const tid = toolIds[toolIdx++];
         if (!tid) return;
@@ -1896,7 +1911,6 @@ const cornerStyle = useAnimatedStyle(() => ({
       };
       // Финал: FILE-запись (проекты, plain-путь), [CMD:] фолбэк, закрытие стриминга.
       const finalize = async (clean: string) => {
-        markStreaming(sid, false);
         // Ход дошёл до конца — сообщение больше не «в полёте».
         dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: opts?.resumeMsgId ?? userMsgId, patch: { pending: false } });
         if (getRun(sid).stop && !clean) {
@@ -1916,6 +1930,7 @@ const cornerStyle = useAnimatedStyle(() => ({
               patch: { toolState: "done", toolOutput: "(остановлено)" },
             });
           }
+          finishRun(sid, runId);
           return;
         }
         let finalText = clean || acc || (getRun(sid).stop ? "" : "(пусто)");
@@ -1931,7 +1946,9 @@ const cornerStyle = useAnimatedStyle(() => ({
                   type: "UPDATE_MSG", sessionId: sid, msgId: textId,
                   patch: { streaming: false, error: `не удалось записать ${b.path}: ${e?.message || e}`, content: textAcc || "" },
                 });
+                textId = null;
               }
+              finishRun(sid, runId);
               return;
             }
           }
@@ -1980,11 +1997,11 @@ const cornerStyle = useAnimatedStyle(() => ({
           durationMs: Date.now() - (turnT0Ref.current[sid] ?? Date.now()),
           lang: state.lang,
         });
+        finishRun(sid, runId);
       };
       const onError = (err: string, partial?: any[]) => {
-        markStreaming(sid, false);
-        if (getRun(sid).stop) return; // abort по Стоп — не показываем ошибку
-        if (/^aborted$/i.test(String(err ?? "").trim())) return; // это сторож, он объяснит сам
+        if (getRun(sid).stop) { finishRun(sid, runId); return; } // abort по Стоп — не показываем ошибку
+        if (/^aborted$/i.test(String(err ?? "").trim())) { finishRun(sid, runId); return; } // это сторож, он объяснит сам
         closeMsg(thinkId);
         thinkId = null;
         // Красный = «эта команда провалилась», и ничего больше. Завершённые
@@ -2028,6 +2045,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         // Сбой — тоже событие: в фоне человек иначе узнает о нём, только
         // открыв приложение. В открытом приложении баннер уже показан.
         void notifyTurnFailed({ sessionName: active?.name, reason: err, lang: state.lang });
+        finishRun(sid, runId);
       };
 
       // ── Путь А (Android): настоящий function calling — модель вызывает run_command,
@@ -2069,7 +2087,7 @@ const cornerStyle = useAnimatedStyle(() => ({
             onRetryEnd: () => setRetry(null),
             onStep: (label) => setStep({ sid, label }),
             onDone: (finalText, messages) => {
-              void finalize(finalText);
+              finalizePromise = finalize(finalText).catch((e) => traceErr("финал хода", e));
               // ── Сохраняем полную tool-историю хода (как Hermes messages[]):
               // assistant с tool_calls + tool-результаты. При следующем сообщении
               // она пойдёт модели целиком — агент ПОМНИТ выполненные команды.
@@ -2113,7 +2131,7 @@ const cornerStyle = useAnimatedStyle(() => ({
           onRetry: setRetry,
           onRetryEnd: () => setRetry(null),
           onStep: (label) => setStep({ sid, label }),
-          onDone: (clean) => { void finalize(clean || acc); },
+          onDone: (clean) => { finalizePromise = finalize(clean || acc).catch((e) => traceErr("финал хода", e)); },
           onError,
         }, ctrl.signal, { contextWindow: prefs.ctxWindow, reasoning: prefs.reasoning, sessionId: sid });
       }
@@ -2129,16 +2147,15 @@ const cornerStyle = useAnimatedStyle(() => ({
         if (!getRun(sid).stop) showError(stall || String(e?.message ?? e));
       } finally {
         if (wd) clearInterval(wd);
-        toolBusyRef.current[sid] = false;
-        markStreaming(sid, false);
-        setRetry(null);
-        setStep(null);
-        getRun(sid).ctrl = null;
+        if (finalizePromise) await finalizePromise;
+        setSessionRunToolBusy(sid, false);
+        setSessionRunController(sid, null);
+        finishRun(sid, runId);
         const spent = Date.now() - (turnT0Ref.current[sid] ?? Date.now());
         trace("turn", `ход закрыт: ${model.modelName} за ${Math.round(spent / 100) / 10} с, токенов стрима ${streamStatsRef.current[sid]?.tok ?? 0}`);
       }
     },
-    [active, dispatch, model, setActive, scrollBottom, attachments, runSlashCommand, streamingSessions, prefs.ctxWindow, prefs.reasoning, newChatIfIdle],
+    [active, dispatch, model, setActive, scrollBottom, attachments, runSlashCommand, prefs.ctxWindow, prefs.reasoning, newChatIfIdle],
   );
 
   // ── Cron-раннер автозадач (P2.2) ──
@@ -2395,8 +2412,9 @@ const cornerStyle = useAnimatedStyle(() => ({
       showToast("err", "Модель не выбрана — выбери её капсулой сверху");
       return;
     }
-    markStreaming(sid, true);
-    getRun(sid).stop = false;
+    const runId = beginRun(sid);
+    const ctrl = new AbortController();
+    setSessionRunController(sid, ctrl);
 
     // история: все до вопроса включительно, с отредактированным текстом.
     // Вложения (image/file) сохраняются как части сообщения.
@@ -2440,8 +2458,7 @@ const cornerStyle = useAnimatedStyle(() => ({
       dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: aiId, patch: { content: acc } });
       scrollBottom();
     };
-    const ctrl = new AbortController();
-    getRun(sid).ctrl = ctrl;
+    try {
     await streamChat(model, history, {
       onToken: (tok) => {
         if (getRun(sid).stop) return;
@@ -2465,24 +2482,30 @@ const cornerStyle = useAnimatedStyle(() => ({
       },
       onDone: (clean) => {
         if (tokTimer) { clearTimeout(tokTimer); tokTimer = null; }
-        markStreaming(sid, false);
-        if (getRun(sid).stop && !clean) return;
+        if (getRun(sid).stop && !clean) { finishRun(sid, runId); return; }
         dispatch({
           type: "UPDATE_MSG", sessionId: sid, msgId: aiId,
           patch: { content: clean || acc || (getRun(sid).stop ? "" : "(пусто)"), streaming: false },
         });
+        finishRun(sid, runId);
       },
       onError: (err) => {
         if (tokTimer) { clearTimeout(tokTimer); tokTimer = null; }
-        markStreaming(sid, false);
-        if (getRun(sid).stop) return;
-        dispatch({
-          type: "UPDATE_MSG", sessionId: sid, msgId: aiId,
-          patch: { streaming: false, content: acc || "" },
-        });
-        showError(err);
+        if (!getRun(sid).stop) {
+          dispatch({
+            type: "UPDATE_MSG", sessionId: sid, msgId: aiId,
+            patch: { streaming: false, content: acc || "" },
+          });
+          showError(err);
+        }
+        finishRun(sid, runId);
       },
     }, ctrl.signal, { contextWindow: prefs.ctxWindow, reasoning: prefs.reasoning, sessionId: sid });
+    } finally {
+      if (tokTimer) { clearTimeout(tokTimer); tokTimer = null; }
+      setSessionRunController(sid, null);
+      finishRun(sid, runId);
+    }
   }, [active, editTarget, editValue, model, dispatch, scrollBottom, prefs.ctxWindow, prefs.reasoning]);
 
   const confirmRename = useCallback(() => {
@@ -2554,28 +2577,13 @@ const cornerStyle = useAnimatedStyle(() => ({
     flush();
     return groups;
   }, [active?.messages]);
-  // что показать «работает» в шторке: реестр стримов + флаг у последнего сообщения
-  // Идентичность карты меняется только когда реально меняется набор «работает»:
-  // state.sessions новый на каждый токен, и наивный useMemo пересобирал панель
-  // тридцать раз в секунду вместе со стримом.
-  const liveKey = useMemo(
-    () =>
-      Object.keys(streamingSessions).sort().join(",") +
-      "#" +
-      state.sessions
-        .map((s) => ((s.messages[s.messages.length - 1] as any)?.streaming ? 1 : 0))
-        .join(""),
-    [state.sessions, streamingSessions],
-  );
+  // «Работает» в шторке — только записи реестра ходов. Флаги messages[].streaming
+  // не участвуют: иначе список и панель расходятся.
   const liveSessions = useMemo(() => {
-    const o: Record<string, boolean> = { ...streamingSessions };
-    for (const x of state.sessions) {
-      const last = x.messages[x.messages.length - 1] as any;
-      if (last?.streaming) o[x.id] = true;
-    }
+    const o: Record<string, boolean> = {};
+    for (const id of listRunningSessionIds()) o[id] = true;
     return o;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveKey]);
+  }, [runsVersion]);
 
   // Фильтр и сортировка — только когда меняется видимое содержимое строк.
   // Ключ намеренно без миллисекунд updatedAt: во время стрима он дёргается на
@@ -3165,11 +3173,9 @@ const cornerStyle = useAnimatedStyle(() => ({
                   // 1) останавливаем транспорт, 2) сразу возвращаем капсулу в
                   // обычное состояние, 3) закрываем «печатающие» пузыри: текст,
                   // который модель успела выдать, остаётся в чате.
-                  getRun(s).stop = true;
-                  getRun(s).ctrl?.abort();
-                  markStreaming(s, false);
+                  stopSessionRun(s);
+                  finishRun(s);
                   cancelTurn();
-                  dispatch({ type: "STOP_SESSION_STREAM", sessionId: s });
                 }}
                 // Спокойная кнопка вместо красного круга: нейтральный фон
                 // капсулы и единственная красная точка — квадрат стопа.

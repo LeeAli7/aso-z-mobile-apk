@@ -121,7 +121,7 @@ type Action =
   | { type: "SET_DEFAULT_MODEL"; modelId: string | null }
   | { type: "ADD_MSG"; sessionId: string; msg: Msg }
   | { type: "UPDATE_MSG"; sessionId: string; msgId: string; patch: Partial<Msg> }
-  | { type: "STOP_SESSION_STREAM"; sessionId: string }
+  | { type: "FINISH_SESSION_RUN"; sessionId: string }
   | { type: "DELETE_MSG"; sessionId: string; msgId: string }
   | { type: "DELETE_SESSION"; sessionId: string };
 
@@ -231,9 +231,10 @@ function reducer(state: State, action: Action): State {
             : s,
         ),
       };
-    case "STOP_SESSION_STREAM":
-      // Отмена хода: снимаем «печатает» со всех сообщений сессии и убираем
-      // пустые пузыри, которые не успели получить ни одного токена.
+    case "FINISH_SESSION_RUN":
+      // Идемпотентный финал хода (нормальный, ошибка или стоп): снимаем
+      // «печатает», гасим висящий toolState и pending, убираем пустые пузыри.
+      // Сообщение пользователя НЕ помечаем failed — это делает только ошибка.
       return {
         ...state,
         sessions: state.sessions.map((s) =>
@@ -242,7 +243,14 @@ function reducer(state: State, action: Action): State {
                 ...s,
                 messages: s.messages
                   .filter((m) => !(m.role === "assistant" && !m.content && !m.tool && !m.thinking))
-                  .map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+                  .map((m) => ({
+                    ...m,
+                    ...(m.streaming ? { streaming: false } : null),
+                    ...(m.toolState === "loading"
+                      ? { toolState: "done" as const, toolOutput: m.toolOutput ?? "(остановлено)" }
+                      : null),
+                    ...(m.pending ? { pending: false } : null),
+                  })),
                 updatedAt: Date.now(),
               }
             : s,

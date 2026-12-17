@@ -2,18 +2,21 @@
  * Окно сессий — отдельное окно слева от чата. Внутри свои «Новый чат» и поиск,
  * поэтому в рельсе кнопка плюса больше не нужна, когда окно открыто.
  */
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useSyncExternalStore } from "react";
 import { Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon } from "../design-system/components/AppIcon";
 import { ApertureSpin } from "../design-system/components/ApertureMark";
 import { SearchFab } from "./SearchFab";
 import { useApp } from "../store/AppStore";
+import { getSessionRunsVersion, isSessionRunActive, subscribeSessionRuns } from "../core/sessionRuns";
 
 export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
   const { theme, state, t, newSession, setActive, dispatch, deleteSession } = useApp();
   const insets = useSafeAreaInsets();
   const [q, setQ] = useState("");
+  // статус строки — из общего реестра ходов, а не из messages[].streaming
+  useSyncExternalStore(subscribeSessionRuns, getSessionRunsVersion, getSessionRunsVersion);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -84,9 +87,7 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
             )}
             {sec.rows.map((s) => {
               const on = s.id === state.activeSessionId;
-              // агент мог дописать несколько сообщений за ход: смотрим не только
-              // последнее, иначе спиннер пропадал между шагами
-              const live = s.messages.slice(-4).some((m) => !!(m as any)?.streaming);
+              const live = isSessionRunActive(s.id);
               return (
                 <Pressable
                   key={s.id}
