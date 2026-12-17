@@ -44,7 +44,7 @@ import { CodeSheet, ChainSheet } from "../components/TurnSheets";
 import { RetryBar } from "../components/RetryBar";
 import { toolsToFail } from "../core/turnState";
 import type { RetryInfo } from "../core/gateway";
-import { DEFAULT_PREFS, clampCtx, hasPrefs, loadPrefs, savePrefs, type ModelPrefs } from "../core/modelPrefs";
+import { DEFAULT_PREFS, clampCtx, ensureAutoPrefs, loadPrefs, prefsKey, savePrefs, type ModelPrefs } from "../core/modelPrefs";
 import { loadMeta, peekMeta, type ModelMeta } from "../core/modelMeta";
 import { loadSummary, type StoredSummary } from "../core/compaction";
 import { readSessionCost } from "../core/usage";
@@ -1120,26 +1120,29 @@ const cornerStyle = useAnimatedStyle(() => ({
   // Рассуждение и контекст — свои у каждой модели, живут в AsyncStorage.
   const [prefs, setPrefs] = useState<ModelPrefs>(DEFAULT_PREFS);
   const [prefsOwner, setPrefsOwner] = useState<string | null>(null);
+  const ownerKey = model ? prefsKey(model) : null;
   useEffect(() => {
     let alive = true;
-    const name = model?.modelName;
     setPrefsOwner(null);
-    if (!name) return;
-    void loadPrefs(name).then((p) => {
+    if (!model) return;
+    void loadPrefs({ baseUrl: model.baseUrl, modelName: model.modelName }).then((p) => {
       if (!alive) return;
       setPrefs(p);
-      setPrefsOwner(name);
+      setPrefsOwner(ownerKey);
     });
     return () => {
       alive = false;
     };
-  }, [model?.modelName]);
+  }, [model?.modelName, model?.baseUrl]);
   const applyPrefs = useCallback(
-    (p: ModelPrefs) => {
-      setPrefs(p);
-      if (model?.modelName) void savePrefs(model.modelName, p);
+    (p: ModelPrefs, manual = true) => {
+      // Любое действие пользователя (ползунок контекста/рассуждения) фиксирует
+      // ручной выбор; авто-подрезка под максимум флаг не меняет.
+      const next: ModelPrefs = manual ? { ...p, manual: true } : { ...p };
+      setPrefs(next);
+      if (model) void savePrefs({ baseUrl: model.baseUrl, modelName: model.modelName }, next);
     },
-    [model?.modelName],
+    [model?.modelName, model?.baseUrl],
   );
   // Паспорт модели: окно контекста, потолок ответа и поддержка рассуждения —
   // из /models провайдера, а не константы. Пока не пришёл, ползунок живёт на
@@ -1159,28 +1162,31 @@ const cornerStyle = useAnimatedStyle(() => ({
   // Сохранённое окно могло быть больше, чем модель отдаёт: подрезаем.
   // Потолок ответа в prefs не хранится — gateway считает его сам.
   useEffect(() => {
-    if (!meta || !model?.modelName || prefsOwner !== model.modelName) return;
-    if (!meta.ctx || prefs.ctxWindow <= meta.ctx) return;
-    applyPrefs({ ...prefs, ctxWindow: Math.max(1, clampCtx(prefs.ctxWindow, meta.ctx)) });
-  }, [meta?.ctx, prefs.ctxWindow, applyPrefs, prefsOwner, model?.modelName]);
-  // Первый раз на этой модели: ползунок сразу встаёт на реальный максимум
-  // провайдера, а не на 8K по умолчанию. Потолок ответа в prefs не хранится.
+    if (!meta || !model || prefsOwner !== ownerKey) return;
+    if (meta.unknown || !meta.ctx || prefs.ctxWindow <= meta.ctx) return;
+    applyPrefs(
+      { ...prefs, ctxWindow: Math.max(1, clampCtx(prefs.ctxWindow, meta.ctx)) },
+      prefs.manual,
+    );
+  }, [meta?.ctx, meta?.unknown, prefs.ctxWindow, prefs.manual, applyPrefs, prefsOwner, ownerKey]);
+  // Первый раз на этой модели: ползунок встаёт на реальный максимум провайдера
+  // (паспорт/снимок/проба/ручное поле), а не на 8K по умолчанию. Если окно
+  // неизвестно (fallback 32K с меткой unknown) — остаётся обычная лестница.
+  // Ручной выбор (manual:true) автоинициализация не затирает.
+  const knownCtx = meta && !meta.unknown ? meta.ctx : undefined;
   useEffect(() => {
-    const name = model?.modelName;
-    const cap = meta?.ctx;
-    if (!name || !cap) return;
+    if (!model || !knownCtx) return;
     let alive = true;
-    void hasPrefs(name).then((exists) => {
-      if (!alive || exists) return;
-      const target = Math.max(1, Math.floor(cap));
-      const initial = { ...DEFAULT_PREFS, ctxWindow: target };
-      setPrefs(initial);
-      void savePrefs(name, initial);
+    const target = Math.max(1, Math.floor(knownCtx));
+    void ensureAutoPrefs({ baseUrl: model.baseUrl, modelName: model.modelName }, target).then((p) => {
+      if (!alive) return;
+      setPrefs((cur) => (cur.manual ? cur : p));
+      setPrefsOwner(ownerKey);
     });
     return () => {
       alive = false;
     };
-  }, [model?.modelName, meta?.ctx]);
+  }, [model?.modelName, model?.baseUrl, knownCtx, ownerKey]);
 
   // Сводка сжатой истории: показываем плашкой над лентой, обновляем по концу хода.
   const streamingNow = active ? isStreaming(active.id) : false;
@@ -3313,7 +3319,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         screenW={chatW}
         prefs={prefs}
         onPrefs={applyPrefs}
-        maxCtx={meta?.ctx}
+        maxCtx={knownCtx}
         reasoningOk={meta?.reasoning}
         cost={spend}
         onAdd={() => {

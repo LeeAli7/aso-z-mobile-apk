@@ -14,9 +14,17 @@ export type ModelPrefs = {
   reasoning: 0 | 1 | 2 | 3;
   /** Окно контекста модели в токенах (не max_tokens ответа). */
   ctxWindow: number;
+  /** true — пользователь выбрал сам; автоинициализация такие prefs не трогает. */
+  manual: boolean;
 };
 
-const KEY = "aso.modelPrefs.v1";
+/** Ключ модели: один и тот же modelName у разных провайдеров — разные prefs. */
+export function prefsKey(model: { baseUrl: string; modelName: string }): string {
+  return `${model.baseUrl}|${model.modelName}`;
+}
+
+const KEY = "aso.modelPrefs.v2";
+const LEGACY_KEY = "aso.modelPrefs.v1";
 
 export const CTX_STEPS = [8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576] as const;
 export const CTX_LABELS = ["8K", "16K", "32K", "64K", "128K", "256K", "512K", "1M"];
@@ -33,7 +41,10 @@ export const MIN_OUTPUT_TOKENS = 1024;
 export const DEFAULT_PREFS: ModelPrefs = {
   reasoning: 0,
   ctxWindow: 8192,
+  manual: false,
 };
+
+type PrefsModel = { baseUrl: string; modelName: string };
 
 type All = Record<string, ModelPrefs>;
 
@@ -60,6 +71,7 @@ export function normalizePrefs(raw: unknown): ModelPrefs {
   return {
     reasoning,
     ctxWindow: Math.max(1, window),
+    manual: p.manual === true,
   };
 }
 
@@ -86,42 +98,106 @@ async function readAll(): Promise<All> {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) parsed = {};
   let changed = false;
   const all: All = {};
-  for (const name of Object.keys(parsed)) {
-    const norm = normalizePrefs(parsed[name]);
-    all[name] = norm;
-    if (JSON.stringify(parsed[name]) !== JSON.stringify(norm)) changed = true;
+  for (const key of Object.keys(parsed)) {
+    const norm = normalizePrefs(parsed[key]);
+    all[key] = norm;
+    if (JSON.stringify(parsed[key]) !== JSON.stringify(norm)) changed = true;
   }
   if (changed) await AsyncStorage.setItem(KEY, JSON.stringify(all));
   return all;
 }
 
-export async function loadPrefs(modelName: string): Promise<ModelPrefs> {
+async function readLegacy(): Promise<Record<string, unknown>> {
+  try {
+    const raw = await AsyncStorage.getItem(LEGACY_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Перенос старых prefs по modelName в ключ baseUrl|modelName.
+ * Старые записи могли быть и ручными, и автоинициализированными — считаем их
+ * ручными (manual:true), чтобы автоинициализация точно не затерла выбор.
+ */
+async function takeLegacyLocked(model: PrefsModel, all: All): Promise<ModelPrefs | null> {
+  const legacy = await readLegacy();
+  if (!Object.prototype.hasOwnProperty.call(legacy, model.modelName)) return null;
+  const migrated: ModelPrefs = { ...normalizePrefs(legacy[model.modelName]), manual: true };
+  const key = prefsKey(model);
+  all[key] = migrated;
+  await AsyncStorage.setItem(KEY, JSON.stringify(all));
+  delete legacy[model.modelName];
+  if (Object.keys(legacy).length) await AsyncStorage.setItem(LEGACY_KEY, JSON.stringify(legacy));
+  else await AsyncStorage.removeItem(LEGACY_KEY);
+  return migrated;
+}
+
+export async function loadPrefs(model: PrefsModel): Promise<ModelPrefs> {
   try {
     return await serial(async () => {
       const all = await readAll();
-      return all[modelName] ?? DEFAULT_PREFS;
+      const key = prefsKey(model);
+      if (all[key]) return all[key];
+      return (await takeLegacyLocked(model, all)) ?? DEFAULT_PREFS;
     });
   } catch {
     return DEFAULT_PREFS;
   }
 }
 
-export async function savePrefs(modelName: string, prefs: ModelPrefs): Promise<void> {
+/** Ручное сохранение (ползунки): выставляет флаг manual. */
+export async function savePrefs(model: PrefsModel, prefs: ModelPrefs): Promise<void> {
   try {
     await serial(async () => {
       const all = await readAll();
-      all[modelName] = normalizePrefs(prefs);
+      const key = prefsKey(model);
+      if (!all[key]) await takeLegacyLocked(model, all);
+      all[key] = normalizePrefs(prefs);
       await AsyncStorage.setItem(KEY, JSON.stringify(all));
     });
   } catch {}
 }
 
-/** Пользователь уже трогал ползунки этой модели? */
-export async function hasPrefs(modelName: string): Promise<boolean> {
+/**
+ * Автоинициализация окна по реальному максимуму модели.
+ * Не перезаписывает ручной выбор (manual:true); для авто-записи обновляет
+ * окно, когда паспорт/снимок/проба уточнили максимум.
+ */
+export async function ensureAutoPrefs(model: PrefsModel, targetWindow: number): Promise<ModelPrefs> {
   try {
     return await serial(async () => {
       const all = await readAll();
-      return !!all[modelName];
+      const key = prefsKey(model);
+      let cur: ModelPrefs | undefined = all[key];
+      if (!cur) cur = (await takeLegacyLocked(model, all)) ?? undefined;
+      if (cur && cur.manual) return cur;
+      const target = positiveInt(targetWindow);
+      const next = normalizePrefs({
+        ...DEFAULT_PREFS,
+        ...(cur ?? {}),
+        ctxWindow: target ?? cur?.ctxWindow ?? DEFAULT_PREFS.ctxWindow,
+        manual: false,
+      });
+      all[key] = next;
+      await AsyncStorage.setItem(KEY, JSON.stringify(all));
+      return next;
+    });
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+/** Есть ли уже запись prefs для этой модели (любая, ручная или авто)? */
+export async function hasPrefs(model: PrefsModel): Promise<boolean> {
+  try {
+    return await serial(async () => {
+      const all = await readAll();
+      return !!all[prefsKey(model)];
     });
   } catch {
     return false;
@@ -137,8 +213,8 @@ export function ctxIndex(ctx: number): number {
 
 /** «131072» → «131K», «1000000» → «1M». */
 export function fmtTokens(n: number): string {
-  if (n >= 1048576) {
-    const m = n / 1048576;
+  if (n >= 1_000_000) {
+    const m = n / 1_000_000;
     return `${m >= 10 ? Math.round(m) : Math.round(m * 10) / 10}M`;
   }
   if (n >= 1000) return `${Math.round(n / 1000)}K`;

@@ -164,7 +164,8 @@ export function ModelPickerPopover({
   const cur = models.find((m) => m.modelName === current);
   // Верхняя ступень — реальное окно модели от провайдера, а не 200K «на глаз».
   const ctxSteps = ctxStepsFor(maxCtx);
-  const ctxIdx = Math.max(0, ctxSteps.steps.findIndex((c) => c >= prefs.ctxWindow));
+  const ctxFound = ctxSteps.steps.findIndex((c) => c >= prefs.ctxWindow);
+  const ctxIdx = ctxFound >= 0 ? ctxFound : ctxSteps.steps.length - 1;
   // Модели, которые не умеют совсем без размышлений: ползунок не врёт «Выкл»,
   // первый шаг называется «Минимум» — именно его и отправляем.
   const cannotOff = /gemini-(3|4)|gemini-2\.5-pro|gpt-5|(^|\/)o[134](-|$)/i.test(cur?.modelName ?? "");
