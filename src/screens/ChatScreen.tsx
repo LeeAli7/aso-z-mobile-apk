@@ -15,6 +15,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -4100,13 +4101,24 @@ function MsgMenu({
     { key: "share", label: "Поделиться", icon: "share" as AppIconName, danger: false },
     { key: "del", label: "Удалить", icon: "delete" as AppIconName, danger: true },
   ];
-  const menuH = rows.length * MENU_ROW + MENU_PAD * 2;
+  const M = 10;
+  // Высота ограничена экраном: в альбомной ориентации меню прокручивается,
+  // а не уезжает за кромку.
+  const menuH = Math.min(
+    rows.length * MENU_ROW + MENU_PAD * 2,
+    Math.max(MENU_ROW, H - insets.top - insets.bottom - M * 2),
+  );
 
+  // Координаты экрана (pageX/pageY) кладём в оконные координаты Modal:
+  // на планшете окно чата сдвинуто вправо и ниже, поэтому прежняя привязка
+  // к локальным координатам колонки выносила меню за пределы экрана.
   const px = at?.x ?? W / 2;
   const py = at?.y ?? H / 2;
-  const left = Math.min(Math.max(10, px - MENU_W / 2), W - MENU_W - 10);
-  const below = py + menuH + 24 < H - insets.bottom;
-  const top = below ? py + 10 : Math.max(insets.top + 10, py - menuH - 10);
+  const maxLeft = Math.max(insets.left + M, W - insets.right - M - MENU_W);
+  const left = Math.min(Math.max(px - MENU_W / 2, insets.left + M), maxLeft);
+  const below = py + M + menuH <= H - insets.bottom - M;
+  const maxTop = Math.max(insets.top + M, H - insets.bottom - M - menuH);
+  const top = Math.min(Math.max(below ? py + M : py - M - menuH, insets.top + M), maxTop);
   // растём из точки удержания, а не из центра окна
   const ox = Math.min(Math.max(0, px - left), MENU_W);
   const oy = Math.min(Math.max(0, py - top), menuH);
@@ -4125,52 +4137,71 @@ function MsgMenu({
   };
 
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents={visible ? "auto" : "none"}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-      <Animated.View
-        style={{
-          position: "absolute",
-          left,
-          top,
-          width: MENU_W,
-          paddingVertical: MENU_PAD,
-          borderRadius: 16,
-          backgroundColor: theme.surface,
-          borderWidth: 1,
-          borderColor: theme.border,
-          shadowColor: "#000",
-          shadowOpacity: 0.34,
-          shadowRadius: 20,
-          shadowOffset: { width: 0, height: 10 },
-          elevation: 14,
-          transformOrigin: [ox, oy, 0],
-          opacity: a,
-          transform: [
-            { scale: a.interpolate({ inputRange: [0, 1], outputRange: [0.72, 1] }) },
-            { translateY: a.interpolate({ inputRange: [0, 1], outputRange: [below ? -8 : 8, 0] }) },
-          ],
-        }}
-      >
-        {rows.map((r, i) => (
-          <Pressable
-            key={r.key}
-            onPress={() => act(r.key)}
-            style={({ pressed }) => ({
-              height: MENU_ROW,
-              paddingHorizontal: 14,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 11,
-              backgroundColor: pressed ? theme.surface2 : "transparent",
-              borderTopWidth: i === 0 ? 0 : 1,
-              borderTopColor: theme.border,
-            })}
+    <Modal
+      visible={!!m}
+      transparent
+      statusBarTranslucent
+      animationType="none"
+      onRequestClose={onClose}
+    >
+      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          pointerEvents={visible ? "auto" : "none"}
+          onPress={onClose}
+        />
+        <Animated.View
+          pointerEvents={visible ? "auto" : "none"}
+          style={{
+            position: "absolute",
+            left,
+            top,
+            width: MENU_W,
+            maxHeight: menuH,
+            borderRadius: 16,
+            backgroundColor: theme.surface,
+            borderWidth: 1,
+            borderColor: theme.border,
+            shadowColor: "#000",
+            shadowOpacity: 0.34,
+            shadowRadius: 20,
+            shadowOffset: { width: 0, height: 10 },
+            elevation: 14,
+            transformOrigin: [ox, oy, 0],
+            opacity: a,
+            transform: [
+              { scale: a.interpolate({ inputRange: [0, 1], outputRange: [0.72, 1] }) },
+              { translateY: a.interpolate({ inputRange: [0, 1], outputRange: [below ? -8 : 8, 0] }) },
+            ],
+          }}
+        >
+          <ScrollView
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingVertical: MENU_PAD }}
           >
-            <AppIcon name={r.icon} size={17} color={r.danger ? theme.danger : theme.dim} />
-            <Text style={{ color: r.danger ? theme.danger : theme.text, fontSize: 14.5 }}>{r.label}</Text>
-          </Pressable>
-        ))}
-      </Animated.View>
-    </View>
+            {rows.map((r, i) => (
+              <Pressable
+                key={r.key}
+                onPress={() => act(r.key)}
+                style={({ pressed }) => ({
+                  height: MENU_ROW,
+                  paddingHorizontal: 14,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 11,
+                  backgroundColor: pressed ? theme.surface2 : "transparent",
+                  borderTopWidth: i === 0 ? 0 : 1,
+                  borderTopColor: theme.border,
+                })}
+              >
+                <AppIcon name={r.icon} size={17} color={r.danger ? theme.danger : theme.dim} />
+                <Text style={{ color: r.danger ? theme.danger : theme.text, fontSize: 14.5 }}>{r.label}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </Animated.View>
+      </View>
+    </Modal>
   );
 }
