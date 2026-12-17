@@ -224,7 +224,15 @@ export function toGeminiBody(input: GeminiRequestInput): Any {
     } else if (id.includes("gemini-2.5")) {
       // у 2.5-pro минимум 128 токенов, ноль он не принимает
       const floor = /pro/.test(id) ? 128 : 0;
-      gen.thinkingConfig = { thinkingBudget: Math.max(floor, [0, 1024, 4096, 16384][lvl]) };
+      const rawBudget = Math.max(floor, [0, 1024, 4096, 16384][lvl]);
+      // Бюджет размышления режем под maxOutputTokens (fitThinkingBudget из
+      // OpenCode): больше половины ответа оставляет модель без места на текст.
+      const maxOut = input.maxTokens;
+      const budget =
+        typeof maxOut !== "number" || rawBudget <= maxOut / 2
+          ? rawBudget
+          : Math.max(512, Math.floor(maxOut / 2));
+      gen.thinkingConfig = { thinkingBudget: budget };
     }
   }
   if (Object.keys(gen).length) body.generationConfig = gen;

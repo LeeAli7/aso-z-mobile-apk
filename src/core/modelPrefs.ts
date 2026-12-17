@@ -25,6 +25,10 @@ export const REASONING_API = ["", "low", "medium", "high"] as const;
 
 /** Жёсткий предел ответа: больше 32K за один ход не просим. */
 export const MAX_OUTPUT_CEILING = 32768;
+/** Как в OpenCode: запас окна 1%, поправка на ошибку оценки входа +15%, пол 1024. */
+export const WINDOW_HEADROOM = 0.01;
+export const INPUT_ESTIMATE_ERROR = 0.15;
+export const MIN_OUTPUT_TOKENS = 1024;
 
 export const DEFAULT_PREFS: ModelPrefs = {
   reasoning: 0,
@@ -173,18 +177,18 @@ export function clampCtx(ctx: number, max?: number): number {
  */
 export function clampMaxOutput(
   requested: number,
-  opts: { windowTokens?: number; modelMaxOut?: number; inputTokens?: number; reserveTokens?: number } = {},
+  opts: { windowTokens?: number; modelMaxOut?: number; inputTokens?: number } = {},
 ): number {
   const req = positiveInt(requested) ?? MAX_OUTPUT_CEILING;
   let cap = Math.min(req, MAX_OUTPUT_CEILING);
   const modelCap = positiveInt(opts.modelMaxOut);
   if (modelCap) cap = Math.min(cap, modelCap);
   const win = positiveInt(opts.windowTokens);
-  if (win) {
-    const reserve = Number.isFinite(opts.reserveTokens) ? Math.max(0, Math.floor(opts.reserveTokens as number)) : 256;
-    const input = Math.max(0, Math.floor(opts.inputTokens ?? 0));
-    const room = win - input - reserve;
-    cap = room > 0 ? Math.min(cap, room) : 1;
-  }
-  return Math.max(1, Math.min(cap, MAX_OUTPUT_CEILING));
+  // Окно неизвестно — остаётся только потолок ответа модели/приложения.
+  if (!win) return Math.max(1, cap);
+  const input = Math.max(0, Math.floor(opts.inputTokens ?? 0));
+  // Как у OpenCode (model-request.ts): 1% окна — запас, ко входа — +15% на
+  // ошибку оценки. Это именно лимит ОТВЕТА; окно в max_tokens не подставляем.
+  const room = Math.floor(win * (1 - WINDOW_HEADROOM)) - input - Math.ceil(input * INPUT_ESTIMATE_ERROR);
+  return Math.max(1, Math.min(cap, Math.max(MIN_OUTPUT_TOKENS, room)));
 }

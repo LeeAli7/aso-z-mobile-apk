@@ -20,6 +20,7 @@ import { Sheet } from "../design-system/components/Sheet";
 import { showToast } from "../design-system/components/Toast";
 import { DeptRow, DeptDivider, DeptDef } from "../components/Dept";
 import { ProviderSetup } from "../components/ProviderSetup";
+import { invalidateProviderMeta, parseManualContextText } from "../core/modelMeta";
 import {
   CustomProvider,
   CustomModel,
@@ -263,6 +264,7 @@ export function ProvidersScreen({ navigation }: { navigation: any }) {
         initial={editProvider}
         onClose={() => setProviderForm(false)}
         onSaved={() => { setProviderForm(false); refresh(); }}
+        onChanged={refresh}
       />
 
       {/* форма модели (добавить/редактировать) */}
@@ -280,32 +282,56 @@ export function ProvidersScreen({ navigation }: { navigation: any }) {
 
 /* ── Форма провайдера (имя / endpoint / ключ) ── */
 
-function ProviderForm({ visible, initial, onClose, onSaved }: { visible: boolean; initial: CustomProvider | null; onClose: () => void; onSaved: () => void }) {
+function ProviderForm({ visible, initial, onClose, onSaved, onChanged }: { visible: boolean; initial: CustomProvider | null; onClose: () => void; onSaved: () => void; onChanged: () => void }) {
   const { theme } = useApp();
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [saving, setSaving] = useState(false);
+  // Расширенные настройки: ручное окно контекста (приоритет над паспортом и пробой).
+  const [advanced, setAdvanced] = useState(false);
+  const [manualCtx, setManualCtx] = useState("");
 
   useEffect(() => {
     if (visible) {
       setName(initial?.name ?? "");
       setBaseUrl(initial?.baseUrl ?? "");
       setApiKey(initial?.apiKey ?? "");
+      setManualCtx(initial?.contextWindow ? String(initial.contextWindow) : "");
+      setAdvanced(false);
     }
   }, [visible, initial]);
 
-  const valid = name.trim() && baseUrl.trim();
+  const manualParsed = parseManualContextText(manualCtx);
+  const manualInvalid = manualParsed === null;
+  const manualValue = manualParsed ?? undefined;
+  const valid = !!name.trim() && !!baseUrl.trim() && !manualInvalid;
+
+  const resetManual = async () => {
+    setManualCtx("");
+    if (!initial) return;
+    try {
+      await updateCustomProvider(initial.id, { contextWindow: undefined });
+      await invalidateProviderMeta(initial.id, baseUrl.trim() || initial.baseUrl, initial.models);
+      showToast("ok", "Контекст сброшен — паспорт перепроверим заново");
+      onChanged();
+    } catch (e: any) {
+      showToast("err", String(e?.message || e));
+    }
+  };
 
   const save = async () => {
     if (!valid) return;
     setSaving(true);
     try {
       if (initial) {
-        await updateCustomProvider(initial.id, { name: name.trim(), baseUrl: baseUrl.trim(), apiKey: apiKey.trim() || null });
+        await updateCustomProvider(initial.id, { name: name.trim(), baseUrl: baseUrl.trim(), apiKey: apiKey.trim() || null, contextWindow: manualValue });
+        if ((initial.contextWindow ?? undefined) !== manualValue) {
+          await invalidateProviderMeta(initial.id, baseUrl.trim(), initial.models);
+        }
         showToast("ok", "Провайдер обновлён");
       } else {
-        await addCustomProvider({ name: name.trim(), baseUrl: baseUrl.trim(), apiKey: apiKey.trim() || null, models: [] });
+        await addCustomProvider({ name: name.trim(), baseUrl: baseUrl.trim(), apiKey: apiKey.trim() || null, contextWindow: manualValue, models: [] });
         showToast("ok", "Провайдер добавлен");
       }
       onSaved();
@@ -331,6 +357,30 @@ function ProviderForm({ visible, initial, onClose, onSaved }: { visible: boolean
           keyboardType="url"
         />
         <Input label="API-ключ (необязательно)" placeholder="sk-…" value={apiKey} onChangeText={setApiKey} autoCapitalize="none" secureTextEntry />
+        <Pressable
+          onPress={() => setAdvanced((v) => !v)}
+          accessibilityRole="button"
+          accessibilityLabel="Расширенные настройки"
+          style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 40, paddingHorizontal: 2 }}
+        >
+          <Text style={{ color: theme.dim, fontSize: 12.5 }}>Расширенные настройки</Text>
+          <AppIcon name={advanced ? "chevron-down" : "chevron-right"} size={16} color={theme.mute} />
+        </Pressable>
+        {advanced && (
+          <View style={{ gap: 8, padding: 11, borderRadius: 12, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}>
+            <Input
+              label="Контекст вручную (токенов)"
+              placeholder="например 200K или 200000"
+              helper="Приоритет над паспортом и пробой. Пусто — авто."
+              value={manualCtx}
+              onChangeText={setManualCtx}
+              autoCapitalize="none"
+              autoCorrect={false}
+              error={manualInvalid ? "От 2048 до 10 000 000 токенов (можно 200K / 1M)" : undefined}
+            />
+            <Button title="Сбросить" variant="ghost" onPress={resetManual} disabled={!initial} />
+          </View>
+        )}
         <Text style={{ color: theme.dim, fontSize: 11, lineHeight: 16 }}>
           После сохранения добавь к провайдеру модели — каждая появится в чате.
         </Text>

@@ -23,6 +23,8 @@ export interface CustomProvider {
   baseUrl: string; // полный endpoint провайдера
   apiKey: string | null;
   models: CustomModel[];
+  /** Ручное окно контекста провайдера (приоритет над паспортом и пробой). */
+  contextWindow?: number;
   createdAt: number;
 }
 
@@ -67,6 +69,9 @@ function migrateProvider(p: any): CustomProvider {
         temperature: m.temperature,
         systemPrompt: m.systemPrompt,
       })),
+      contextWindow: Number.isFinite(Number(p.contextWindow)) && Number(p.contextWindow) > 0
+        ? Math.floor(Number(p.contextWindow))
+        : undefined,
       createdAt: p.createdAt ?? Date.now(),
     };
   }
@@ -172,6 +177,7 @@ export function providersToModels(providers: CustomProvider[]): ModelInfo[] {
         temperature: m.temperature,
         providerName: p.name,
         providerId: p.id,
+        manualContextWindow: p.contextWindow,
       });
     }
   }

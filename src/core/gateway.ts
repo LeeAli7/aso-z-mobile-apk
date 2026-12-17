@@ -69,6 +69,8 @@ export interface ModelInfo {
   providerName?: string;
   /** Id провайдера-родителя (только кастомные) */
   providerId?: string;
+  /** Ручное окно контекста из настроек провайдера (приоритет над паспортом/пробой) */
+  manualContextWindow?: number;
 }
 
 export interface ChatMessage {
@@ -287,9 +289,9 @@ async function streamChatInner(
   const metaNow = peekMeta(model);
   const metaKey = `${model.baseUrl}|${model.modelName}`;
   if (!outLimits.has(metaKey)) prefetchMaxOut(model);
-  const requestedWin = opts?.contextWindow ?? metaNow?.ctx;
-  const ctxWin =
-    requestedWin && metaNow?.ctx ? Math.min(requestedWin, metaNow.ctx) : requestedWin;
+  // max_tokens считаем по настоящему окну модели (ручное/паспорт/снимок/
+  // проба/32K-fallback), а не по ползунку пользователя.
+  const ctxWin = metaNow?.ctx;
   const inputEstimate =
     estimateTokens(messages) + Math.ceil(String(model.systemPrompt ?? "").length / 3.2);
   const maxTokens = clampMaxOutput(opts?.maxTokens ?? MAX_OUTPUT_CEILING, {
@@ -309,7 +311,7 @@ async function streamChatInner(
   };
   // «Выкл» — поля в запросе нет вообще: так ни один провайдер не пострадает.
   const eff = opts?.reasoning ?? 0;
-  if (eff > 0) {
+  if (eff > 0 && metaNow?.reasoning !== false) {
     payload.reasoning_effort = ["", "low", "medium", "high"][eff];
   }
   const headers: Record<string, string> = gem
@@ -1428,13 +1430,16 @@ async function agentRequest(
       Math.ceil(String(model.systemPrompt ?? "").length / 3.5) +
       toolsTokens +
       Math.ceil(historyChars / cpt);
+    // Окно для сидящего в запросе max_tokens — реальное окно модели из
+    // паспорта/снимка/пробы (или 32K-fallback), не ползунок контекста.
+    const windowTokens = modelMetaNow?.ctx;
     const maxOut = clampMaxOutput(Math.min(knownOut, budget.maxOut), {
-      windowTokens: Math.min(opts?.contextWindow ?? 1_048_576, modelMetaNow?.ctx ?? 1_048_576),
+      windowTokens,
       modelMaxOut: outLimits.get(key) ?? modelMetaNow?.maxOut,
       inputTokens,
     });
     console.log(
-      `[gateway] ветка agent: ${model.modelName} | max_tokens ${maxOut} (потолок модели ${modelMetaNow?.maxOut ?? "неизвестно"}, окно ${Math.min(opts?.contextWindow ?? 1_048_576, modelMetaNow?.ctx ?? 1_048_576)}, вход ~${inputTokens})`,
+      `[gateway] ветка agent: ${model.modelName} | max_tokens ${maxOut} (потолок модели ${modelMetaNow?.maxOut ?? "неизвестно"}, окно ${windowTokens ?? "неизвестно"}, вход ~${inputTokens})`,
     );
     if (budget.historyBudget) {
       // бюджет — в токенах, shrinkMessages ждёт токены
@@ -1470,8 +1475,12 @@ async function agentRequest(
     // полем thinking.type=disabled. Без него модель думает сама по себе — именно
     // это видел Али: «привет» без размышлений, а Париж с размышлениями.
     if (isDeepSeek(model.baseUrl, wireModel)) {
-      payload.thinking = { type: effReasoning > 0 ? "enabled" : "disabled" };
-      if (effReasoning > 0) payload.reasoning_effort = (["", "low", "high", "max"] as const)[Math.min(3, effReasoning)];
+      // После markNoReasoning (провайдер отверг поля рассуждения) DeepSeek
+      // больше не получает thinking/reasoning_effort — иначе 400 повторится.
+      if (metaNow?.reasoning !== false) {
+        payload.thinking = { type: effReasoning > 0 ? "enabled" : "disabled" };
+        if (effReasoning > 0) payload.reasoning_effort = (["", "low", "high", "max"] as const)[Math.min(3, effReasoning)];
+      }
     } else if (effReasoning > 0 && !anth && !gem && metaNow?.reasoning !== false) {
       payload.reasoning_effort = (["low", "low", "medium", "high"] as const)[Math.min(3, effReasoning)];
     } else if (effReasoning === 0 && !anth && !gem) {
