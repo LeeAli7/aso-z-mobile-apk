@@ -242,6 +242,9 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   // Ширина телефонной панели: не впритык к экрану, справа остаётся полоса
   // окна, на которой читается скруглённый угол.
   const drawerW = L.tablet ? 320 : Math.min(320, Math.round(screenW - 64));
+  // Кромка открытия: та же, что в PhoneDrawer — до 40% ширины, но не больше
+  // 176dp. Закрытая панель не должна просыпаться от свайпа по таблице/коду.
+  const drawerBand = Math.min(Math.round(screenW * 0.4), 176);
   const drawerProg = useSharedValue(0);
   // При открытой панели окно чата чуть укорачивается по высоте и превращается
 // в карточку: сверху и снизу остаётся полоска панели.
@@ -325,16 +328,18 @@ const cornerStyle = useAnimatedStyle(() => ({
           // таблице/коде гасил их прокрутку, ничего не открывая.
           const closed = drawerProg.value < 0.02;
           const open = drawerProg.value > 0.98;
+          // Закрытая панель открывается только от левой кромки. Правее не
+          // «отменяем» жест, а просто не начинаем — касание не сгорает.
+          if (closed && touchX.value > drawerBand) return;
           const dirOk = closed ? dx > 0 : open ? dx < 0 : true;
-          if (Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.6 && dirOk) {
+          // Пороги как в PhoneDrawer: 12px и угол ±40°, отказ при вертикали.
+          if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2 && dirOk) {
             m.activate();
             if (panAct.value === 0) {
               panAct.value = 1;
               runOnJS(markSwipe)(true);
             }
-          }
-          // вертикаль отдаём списку: наш жест просто остаётся в ожидании
-          else if (Math.abs(dy) > 40) m.fail();
+          } else if (Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx)) m.fail();
         })
         .onStart((e) => {
           // translationX считается от точки касания, а жест включается на 26 px
@@ -357,7 +362,7 @@ const cornerStyle = useAnimatedStyle(() => ({
             });
             return;
           }
-          const want = e.velocityX > 420 ? true : e.velocityX < -420 ? false : drawerProg.value > 0.45;
+          const want = e.velocityX > 300 ? true : e.velocityX < -300 ? false : drawerProg.value > 0.3;
           targetS.value = want ? 1 : 0;
           openS.value = targetS.value;
           drawerProg.value = withTiming(targetS.value, {
@@ -366,7 +371,7 @@ const cornerStyle = useAnimatedStyle(() => ({
           });
           runOnJS(settleDrawer)(want);
         }),
-    [markSwipe, panAct, tablet, drawerW, settleDrawer],
+    [markSwipe, panAct, tablet, drawerW, drawerBand, settleDrawer],
   );
   const drawerPan = useMemo(() => buildDrawerPan(), [buildDrawerPan]);
   // Полоска открытого окна — это ручка панели, а не чат: иначе тап по ней
@@ -2657,8 +2662,11 @@ const cornerStyle = useAnimatedStyle(() => ({
   }, []);
 
   return (
+    // Жест на неподвижном корне, а не на уезжающем окне: при открытой панели
+    // окно сдвинуто вправо и обрезано overflow, поэтому касания по самой
+    // панели до старого детектора не доходили — закрыть свайпом было нечем.
+    <GestureDetector gesture={drawerPan}>
     <Reanimated.View style={[{ flex: 1 }, rootStyle]}>
-      <GestureDetector gesture={drawerPan}>
       <Reanimated.View
         style={[
           {
@@ -3620,7 +3628,6 @@ const cornerStyle = useAnimatedStyle(() => ({
         )}
       </Sheet>
       </Reanimated.View>
-      </GestureDetector>
 
       {/* Полоска окна при открытой панели — это ручка панели, а не чат:
           тап закрывает, свайп тянет. Иначе тап по ней жал «прикрепить». */}
@@ -3671,6 +3678,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         />
       )}
     </Reanimated.View>
+    </GestureDetector>
   );
 }
 
