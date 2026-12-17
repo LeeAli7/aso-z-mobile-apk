@@ -296,6 +296,22 @@ async function streamChatInner(
   if (model.systemPrompt && !messages.some((m) => m.role === "system")) {
     messages = [{ role: "system", content: model.systemPrompt }, ...messages];
   }
+  // Сохранённую сводку поднимаем и в запасной ветке: иначе длинный plain-чат
+  // заново суммировал бы ту же историю на каждом ходе и не переиспользовал её.
+  if (opts?.sessionId) {
+    const stored = await loadSummary(opts.sessionId);
+    const already = messages.some(
+      (m) => typeof m.content === "string" && m.content.startsWith("СВОДКА ПРЕДЫДУЩЕЙ РАБОТЫ"),
+    );
+    if (stored && !already) {
+      const at = messages.findIndex((m) => m.role === "system");
+      messages = [
+        ...messages.slice(0, at + 1),
+        summaryMessage(stored.text),
+        ...messages.slice(at + 1),
+      ];
+    }
+  }
   // Проактивное сжатие работает и в запасной ветке (без инструментов):
   // порог — от реального окна, сводка сохраняется по sessionId.
   messages = (await maybeCompact(
@@ -315,7 +331,10 @@ async function streamChatInner(
   // проба/32K-fallback), а не по ползунку пользователя.
   const ctxWin = metaNow?.ctx;
   const inputEstimate =
-    estimateTokens(messages) + tokensFromChars(String(model.systemPrompt ?? "").length);
+    estimateTokens(messages) +
+    (messages.some((m) => m.role === "system")
+      ? 0
+      : tokensFromChars(String(model.systemPrompt ?? "").length));
   const maxTokens = clampMaxOutput(opts?.maxTokens ?? MAX_OUTPUT_CEILING, {
     windowTokens: ctxWin,
     modelMaxOut: outLimits.get(metaKey) ?? metaNow?.maxOut,
@@ -357,7 +376,9 @@ async function streamChatInner(
       return toGeminiBody({
         messages,
         tools: [],
-        systemPrompt: model.systemPrompt,
+        // system уже лежит в messages (мы добавили его выше). Передать его ещё
+        // и отдельным systemPrompt значило бы продублировать инструкцию.
+        systemPrompt: messages.some((m) => m.role === "system") ? undefined : model.systemPrompt,
         maxTokens,
         temperature: model.temperature ?? 0.7,
         reasoning: noThinkingConfig ? -1 : eff,
@@ -373,9 +394,12 @@ async function streamChatInner(
   };
   let wireBody: any = buildWireBody();
   // Переполнение контекста в запасной ветке: один раз сводка, затем лестница.
+  // contextBaseTokens — весь отклонённый запрос (история + схемы инструментов).
+  // Схемы ужать нельзя, поэтому из цели ступени их вычитаем.
   let contextStep = 0;
   let contextCompacted = false;
   let contextBaseTokens = 0;
+  let contextToolsTokens = 0;
 
   // Строка состояния: первая строка ответа уходит в UI отдельно, в чат — нет.
   const emitText = makeStepSplitter(callbacks.onToken, callbacks.onStep);
@@ -422,7 +446,10 @@ async function streamChatInner(
         continue;
       }
       if (info.kind === "context") {
-        if (!contextBaseTokens) contextBaseTokens = estimateTokens(messages) + tokensFromChars(JSON.stringify([]).length);
+        if (!contextBaseTokens) {
+          contextBaseTokens = estimateTokens(messages);
+          contextToolsTokens = 0;
+        }
         if (!contextCompacted) {
           contextCompacted = true;
           const compacted = await maybeCompact(
@@ -442,8 +469,9 @@ async function streamChatInner(
         const before = JSON.stringify(messages).length;
         let retried = false;
         while (contextStep < 4) {
-          const target = shrinkTarget(contextBaseTokens, contextStep);
+          const targetTotal = shrinkTarget(contextBaseTokens, contextStep);
           contextStep++;
+          const target = targetTotal - contextToolsTokens;
           if (target <= 0) continue;
           const cand = shrinkMessages(messages as any[], target);
           if (JSON.stringify(cand).length < before * 0.97) {
@@ -925,6 +953,13 @@ const measuredAnchors = new Map<string, MeasuredAnchor>();
 function anchorKey(sessionId: string, model: ModelInfo): string {
   return `${sessionId}|${model.baseUrl}|${model.modelName}`;
 }
+function setMeasuredAnchor(key: string, value: MeasuredAnchor): void {
+  if (!measuredAnchors.has(key) && measuredAnchors.size >= 64) {
+    const oldest = measuredAnchors.keys().next().value;
+    if (oldest) measuredAnchors.delete(oldest);
+  }
+  measuredAnchors.set(key, value);
+}
 
 type CompactionOpts = Pick<AgentRunOptions, "sessionId" | "contextWindow" | "onCompacted">;
 
@@ -951,7 +986,11 @@ async function maybeCompact(
   const key = `${model.baseUrl}|${model.modelName}`;
   const tpm = tpmLimits.get(key);
   const meta = peekMeta(model);
-  const window = meta?.ctx ?? options.contextWindow ?? 0;
+  const slider = options.contextWindow ?? 0;
+  const metaCtx = meta?.ctx ?? 0;
+  // Ползунок (предпочтения чата) и паспорт/снимок/проба оба ограничивают
+  // порог: берём меньшее, как раньше, а не игнорируем ползунок.
+  const window = slider > 0 && metaCtx > 0 ? Math.min(slider, metaCtx) : slider || metaCtx;
   if (!Number.isFinite(window) || window <= 0) return messages;
   const ceiling = contextCeiling(window);
   const maxOut = Math.min(outLimits.get(key) ?? 4096, 4096);
@@ -1113,6 +1152,7 @@ async function streamAgentChatInner(
   let contextStep = 0;
   let contextCompacted = false;
   let contextBaseTokens = 0;
+  let contextToolsTokens = 0;
   let suppressAutoCompact = false;
   try {
     const { loadAgentConfig } = await import("./agentConfig");
@@ -1150,6 +1190,15 @@ async function streamAgentChatInner(
         maxTokens: options?.maxTokens,
       });
       callbacks.onRetryEnd?.();
+      // Успешный ответ после сжатия/лестницы — сбрасываем состояние, чтобы
+      // следующее переполнение в этом же ходу снова могло сжать историю.
+      if (contextCompacted || contextStep > 0) {
+        suppressAutoCompact = false;
+        contextCompacted = false;
+        contextStep = 0;
+        contextBaseTokens = 0;
+        contextToolsTokens = 0;
+      }
       if (r.toolChoiceRejected) toolChoiceRejected = true;
       // Первая строка — название шага. Забираем её в строку состояния и
       // вычищаем из ответа ДО истории и ДО чата: модель не должна видеть
@@ -1171,8 +1220,10 @@ async function streamAgentChatInner(
       if (classifyError(errText, "Ошибка запроса").kind === "context") {
         suppressAutoCompact = true;
         if (!contextBaseTokens) {
-          contextBaseTokens =
-            estimateTokens(messages) + tokensFromChars(JSON.stringify(toolsEnabled ? tools : []).length);
+          contextToolsTokens = tokensFromChars(
+            JSON.stringify(toolsEnabled ? tools : []).length,
+          );
+          contextBaseTokens = estimateTokens(messages) + contextToolsTokens;
         }
         if (!contextCompacted) {
           contextCompacted = true;
@@ -1193,8 +1244,9 @@ async function streamAgentChatInner(
         const before = JSON.stringify(messages).length;
         let retried = false;
         while (contextStep < 4) {
-          const target = shrinkTarget(contextBaseTokens, contextStep);
+          const targetTotal = shrinkTarget(contextBaseTokens, contextStep);
           contextStep++;
+          const target = targetTotal - contextToolsTokens;
           if (target <= 0) continue;
           const cand = shrinkMessages(messages, target);
           // Если ступень не уменьшила тело — сразу следующая, без повтора.
@@ -1203,7 +1255,7 @@ async function streamAgentChatInner(
             retried = true;
             trace(
               "turn",
-              `переполнение контекста: ступень ${contextStep}/4, цель ${target} ток., история ${before} → ${JSON.stringify(cand).length} симв`,
+              `переполнение контекста: ступень ${contextStep}/4, цель ${targetTotal} ток. (история ${target}), история ${before} → ${JSON.stringify(cand).length} симв`,
             );
             break;
           }
@@ -1273,7 +1325,7 @@ async function streamAgentChatInner(
       // Якорь для порога сжатия: провайдер сам посчитал вход этого шага.
       // Следующие сообщения добавим оценкой и накинем 15 % запаса.
       if (options?.sessionId) {
-        measuredAnchors.set(anchorKey(options.sessionId, model), {
+        setMeasuredAnchor(anchorKey(options.sessionId, model), {
           tokens: u.promptTokens + u.completionTokens,
           messages: messages.length,
         });
