@@ -2115,7 +2115,7 @@ const cornerStyle = useAnimatedStyle(() => ({
           onStep: (label) => setStep({ sid, label }),
           onDone: (clean) => { void finalize(clean || acc); },
           onError,
-        }, ctrl.signal, { contextWindow: prefs.ctxWindow, reasoning: prefs.reasoning });
+        }, ctrl.signal, { contextWindow: prefs.ctxWindow, reasoning: prefs.reasoning, sessionId: sid });
       }
       } catch (e: any) {
         // Ход упал мимо onError — показываем причину и оставляем сообщение с
@@ -2482,7 +2482,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         });
         showError(err);
       },
-    }, ctrl.signal, { contextWindow: prefs.ctxWindow, reasoning: prefs.reasoning });
+    }, ctrl.signal, { contextWindow: prefs.ctxWindow, reasoning: prefs.reasoning, sessionId: sid });
   }, [active, editTarget, editValue, model, dispatch, scrollBottom, prefs.ctxWindow, prefs.reasoning]);
 
   const confirmRename = useCallback(() => {

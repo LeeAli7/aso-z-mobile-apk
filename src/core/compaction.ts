@@ -12,6 +12,7 @@
  * поэтому переживает и следующий ход, и перезапуск приложения.
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { CHARS_PER_TOKEN_RU } from "./contextMath";
 
 /** Правила: что обязано остаться в сводке. */
 export const SUMMARY_RULES = `Ты сжимаешь рабочий журнал агента в сводку. Пиши по-русски, плотно, без вступлений.
@@ -42,8 +43,8 @@ export type StoredSummary = {
   covered: number;
 };
 
-/** Грубая оценка токенов: русский текст и JSON дают ~3.2 символа на токен. */
-export function estimateTokens(messages: any[], charsPerToken = 3.2): number {
+/** Грубая оценка токенов: русский текст и JSON дают ~2.7 символа на токен. */
+export function estimateTokens(messages: any[], charsPerToken = CHARS_PER_TOKEN_RU): number {
   let chars = 0;
   for (const m of messages) {
     if (typeof m?.content === "string") chars += m.content.length;

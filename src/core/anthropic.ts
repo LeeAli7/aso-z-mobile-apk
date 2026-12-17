@@ -163,7 +163,8 @@ export function toAnthropicBody(body: Any): Any {
     model: body?.model,
     max_tokens: Number(body?.max_tokens) > 0 ? Number(body.max_tokens) : 4096,
     messages: merged,
-    stream: true,
+    // Сводка сжатия просит stream:false и читает обычный JSON, а не SSE.
+    stream: body?.stream !== false,
   };
   // Кэш промпта. Без cache_control Anthropic берёт полную цену за весь
   // system+tools+историю на КАЖДОМ шаге агента. Один breakpoint на system,

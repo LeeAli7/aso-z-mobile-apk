@@ -15,7 +15,8 @@ compaction and protocol behaviour. In this repository:
   `packages/core/src/provider.ts` / `aisdk.ts`.
 - `src/core/toolStep.ts` — same tool-step conventions (parallel calls, tool
   failures returned as results).
-- `src/core/compaction.ts`, `src/core/modelMeta.ts`, `src/core/modelSnapshot.ts`,
+- `src/core/compaction.ts`, `src/core/contextMath.ts`, `src/core/shrink.ts`,
+  `src/core/retryPlan.ts`, `src/core/modelMeta.ts`, `src/core/modelSnapshot.ts`,
   `src/core/modelProbe.ts`, `src/core/modelPrefs.ts`, `src/core/gateway.ts` —
   independently written implementations following the same ideas/scheme;
   OpenCode source code was not copied into these files.

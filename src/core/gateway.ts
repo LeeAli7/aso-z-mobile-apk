@@ -19,12 +19,18 @@ import {
   SUMMARY_TEMPLATE,
   estimateTokens,
   gradeTranscript,
-  historyCapTokens,
   loadSummary,
-  needsCompaction,
   saveSummary,
   summaryMessage,
 } from "./compaction";
+import {
+  CHARS_PER_TOKEN_RU,
+  COMPACT_KEEP_TOKENS,
+  contextCeiling,
+  measuredPrompt,
+  shrinkTarget,
+  tokensFromChars,
+} from "./contextMath";
 import { pickMaxOut } from "./modelLimits";
 import { loadMeta, markNoReasoning, peekMeta } from "./modelMeta";
 import { MAX_OUTPUT_CEILING, clampMaxOutput } from "./modelPrefs";
@@ -230,6 +236,10 @@ export type ChatOpts = {
   contextWindow?: number;
   /** 0 — выкл, 1..3 → reasoning_effort low/medium/high */
   reasoning?: 0 | 1 | 2 | 3;
+  /** id чата для сохранения сводки сжатия. */
+  sessionId?: string;
+  /** Сводка сохранена — экран может обновить баннер. */
+  onCompacted?: (info: { covered: number; left: number }) => void;
 };
 
 /** Когда последний раз провайдер сказал «слишком часто» — чтобы не сыпать фоновыми запросами следом. */
@@ -283,6 +293,18 @@ async function streamChatInner(
     console.warn("[gateway] история почищена:", (messages as any[]).length, "→", fixedMsgs.length);
     messages = fixedMsgs as typeof messages;
   }
+  if (model.systemPrompt && !messages.some((m) => m.role === "system")) {
+    messages = [{ role: "system", content: model.systemPrompt }, ...messages];
+  }
+  // Проактивное сжатие работает и в запасной ветке (без инструментов):
+  // порог — от реального окна, сводка сохраняется по sessionId.
+  messages = (await maybeCompact(
+    model,
+    messages as any[],
+    [],
+    { sessionId: opts?.sessionId, contextWindow: opts?.contextWindow, onCompacted: opts?.onCompacted },
+    ctrl.signal,
+  )) as typeof messages;
   // max_tokens — это потолок ОТВЕТА, а не окно контекста. Клампим его по
   // паспорту модели и по свободному месту окна после оценки входа: иначе
   // запрос с max_tokens = окно (например 1M) не влезает сам в себя.
@@ -293,7 +315,7 @@ async function streamChatInner(
   // проба/32K-fallback), а не по ползунку пользователя.
   const ctxWin = metaNow?.ctx;
   const inputEstimate =
-    estimateTokens(messages) + Math.ceil(String(model.systemPrompt ?? "").length / 3.2);
+    estimateTokens(messages) + tokensFromChars(String(model.systemPrompt ?? "").length);
   const maxTokens = clampMaxOutput(opts?.maxTokens ?? MAX_OUTPUT_CEILING, {
     windowTokens: ctxWin,
     modelMaxOut: outLimits.get(metaKey) ?? metaNow?.maxOut,
@@ -302,18 +324,9 @@ async function streamChatInner(
   console.log(
     `[gateway] ветка plain: ${model.modelName} | max_tokens ${maxTokens} (запрошено ${opts?.maxTokens ?? "по умолчанию"}, окно ${ctxWin ?? "неизвестно"}, вход ~${inputEstimate})`,
   );
-  const payload: Record<string, unknown> = {
-    model: resolveModelId(model),
-    messages,
-    temperature: model.temperature ?? 0.7,
-    max_tokens: maxTokens,
-    stream: true,
-  };
   // «Выкл» — поля в запросе нет вообще: так ни один провайдер не пострадает.
   const eff = opts?.reasoning ?? 0;
-  if (eff > 0 && metaNow?.reasoning !== false) {
-    payload.reasoning_effort = ["", "low", "medium", "high"][eff];
-  }
+  let noThinkingConfig = false;
   const headers: Record<string, string> = gem
     ? geminiHeaders(model.apiKey)
     : anth
@@ -327,20 +340,42 @@ async function streamChatInner(
         Accept: "text/event-stream",
       };
   if (!anth && !gem && model.apiKey) headers.Authorization = `Bearer ${model.apiKey}`;
-  const wireBody = gem
-    ? toGeminiBody({
+  // Тело пересобирается после сжатия/ужатия истории и после отказа Gemini
+  // принять thinkingConfig — иначе повтор уходил бы со старым телом.
+  const buildWireBody = () => {
+    const payload: Record<string, unknown> = {
+      model: resolveModelId(model),
+      messages,
+      temperature: model.temperature ?? 0.7,
+      max_tokens: maxTokens,
+      stream: true,
+    };
+    if (eff > 0 && metaNow?.reasoning !== false) {
+      payload.reasoning_effort = ["", "low", "medium", "high"][eff];
+    }
+    if (gem) {
+      return toGeminiBody({
         messages,
         tools: [],
         systemPrompt: model.systemPrompt,
         maxTokens,
         temperature: model.temperature ?? 0.7,
-      })
-    : anth
-      ? toAnthropicBody(payload)
-      : payload;
-  if (model.systemPrompt && !messages.some((m) => m.role === "system")) {
-    messages = [{ role: "system", content: model.systemPrompt }, ...messages];
-  }
+        reasoning: noThinkingConfig ? -1 : eff,
+      });
+    }
+    if (anth) {
+      return toAnthropicBody({
+        ...payload,
+        thinking_budget: ([0, 2048, 8192, 16384] as const)[Math.min(3, Math.max(0, eff))],
+      });
+    }
+    return payload;
+  };
+  let wireBody: any = buildWireBody();
+  // Переполнение контекста в запасной ветке: один раз сводка, затем лестница.
+  let contextStep = 0;
+  let contextCompacted = false;
+  let contextBaseTokens = 0;
 
   // Строка состояния: первая строка ответа уходит в UI отдельно, в чат — нет.
   const emitText = makeStepSplitter(callbacks.onToken, callbacks.onStep);
@@ -380,6 +415,48 @@ async function streamChatInner(
       const raw = `HTTP ${resp.status}${body ? `: ${body.slice(0, 800)}` : ""}`;
       const info = classifyError(raw, "Ошибка запроса");
       if (info.kind === "limit") last429At = Date.now();
+      if (gem && !noThinkingConfig && resp.status === 400 && /thinking|budget|reasoning/i.test(body)) {
+        noThinkingConfig = true;
+        wireBody = buildWireBody();
+        console.warn("[gateway] Gemini не принял thinkingConfig — повторяю без него (plain)");
+        continue;
+      }
+      if (info.kind === "context") {
+        if (!contextBaseTokens) contextBaseTokens = estimateTokens(messages) + tokensFromChars(JSON.stringify([]).length);
+        if (!contextCompacted) {
+          contextCompacted = true;
+          const compacted = await maybeCompact(
+            model,
+            messages as any[],
+            [],
+            { sessionId: opts?.sessionId, contextWindow: opts?.contextWindow, onCompacted: opts?.onCompacted },
+            ctrl.signal,
+            true,
+          );
+          if (compacted !== messages) {
+            messages = compacted as typeof messages;
+            wireBody = buildWireBody();
+            continue;
+          }
+        }
+        const before = JSON.stringify(messages).length;
+        let retried = false;
+        while (contextStep < 4) {
+          const target = shrinkTarget(contextBaseTokens, contextStep);
+          contextStep++;
+          if (target <= 0) continue;
+          const cand = shrinkMessages(messages as any[], target);
+          if (JSON.stringify(cand).length < before * 0.97) {
+            messages = cand as typeof messages;
+            wireBody = buildWireBody();
+            retried = true;
+            break;
+          }
+        }
+        if (retried) continue;
+        callbacks.onError("Контекст переполнен даже после сжатия. Сократи историю или начни новый чат.");
+        return;
+      }
       if (info.retryable && attempt < info.maxAttempts) {
         const wait = retryWaitMs(info, attempt);
         console.warn(`[gateway] ${info.kind} ${resp.status}: повтор ${attempt + 1}/${info.maxAttempts} через ${Math.round(wait / 1000)} с`);
@@ -744,13 +821,74 @@ export interface AgentRequestResult {
 
 /**
  * Запрос-сводка для сжатия сессии. Не стримим: нужен только текст.
- * Работает только для OpenAI-совместимых провайдеров; для Anthropic/Gemini
- * возвращаем null и остаёмся на обычной обрезке.
+ * Идёт родным протоколом каждого провайдера: OpenAI-совместимые — через
+ * /chat/completions, Anthropic — /v1/messages, Gemini — generateContent.
+ * Раньше для Claude/Gemini возвращали null и теряли смысл при обрезке.
  */
 async function summarizeSession(model: ModelInfo, transcript: string, signal: AbortSignal): Promise<string | null> {
-  if (isAnthropic(model.baseUrl) || isGemini(model.baseUrl)) return null;
+  const anth = isAnthropic(model.baseUrl);
+  const gem = !anth && isGemini(model.baseUrl);
+  const modelId = resolveModelId(model);
+  const messages = [
+    { role: "system", content: `${SUMMARY_RULES}\n\n${SUMMARY_TEMPLATE}` },
+    { role: "user", content: transcript },
+  ];
+  const common = { model: modelId, messages, temperature: 0.2, max_tokens: 1200, stream: false };
+  const send = async (url: string, headers: Record<string, string>, body: unknown) => {
+    const resp = await fetch(url, { method: "POST", headers, signal, body: JSON.stringify(body) });
+    let text = "";
+    try { text = await resp.text(); } catch {}
+    let json: any = null;
+    try { json = JSON.parse(text); } catch {}
+    return { resp, text, json };
+  };
+  const readText = (json: any, kind: "anth" | "gem" | "openai"): string | null => {
+    let out = "";
+    if (kind === "anth") {
+      out = Array.isArray(json?.content)
+        ? json.content.filter((b: any) => b?.type === "text").map((b: any) => String(b.text ?? "")).join("")
+        : "";
+    } else if (kind === "gem") {
+      const parts = json?.candidates?.[0]?.content?.parts;
+      out = Array.isArray(parts)
+        ? parts.filter((p: any) => typeof p?.text === "string" && !p.thought).map((p: any) => p.text).join("")
+        : "";
+    } else {
+      const c = json?.choices?.[0]?.message?.content;
+      out = typeof c === "string" ? c : "";
+    }
+    return out.trim() ? out.trim() : null;
+  };
   try {
-    const url = normalizeChatUrl(model.baseUrl);
+    if (anth) {
+      const r = await send(messagesUrl(model.baseUrl), anthropicHeaders(model.apiKey), toAnthropicBody(common));
+      if (!r.resp.ok) { trace("turn", `сводка Claude не вышла: HTTP ${r.resp.status}`); return null; }
+      return readText(r.json, "anth");
+    }
+    if (gem) {
+      const nativeUrl = geminiUrl(model.baseUrl, modelId).replace(
+        /:streamGenerateContent\?alt=sse$/,
+        ":generateContent",
+      );
+      const body = toGeminiBody({
+        messages,
+        tools: [],
+        maxTokens: 1200,
+        temperature: 0.2,
+        reasoning: -1,
+      });
+      let r = await send(nativeUrl, geminiHeaders(model.apiKey), body);
+      // Зеркало/прокси без родного метода: один раз пробуем OpenAI-слой Google.
+      if (!r.resp.ok && [404, 405, 501].includes(r.resp.status)) {
+        const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "application/json" };
+        if (model.apiKey) headers.Authorization = `Bearer ${model.apiKey}`;
+        r = await send(normalizeChatUrl(model.baseUrl), headers, common);
+        if (!r.resp.ok) { trace("turn", `сводка Gemini не вышла: HTTP ${r.resp.status}`); return null; }
+        return readText(r.json, "openai");
+      }
+      if (!r.resp.ok) { trace("turn", `сводка Gemini не вышла: HTTP ${r.resp.status}`); return null; }
+      return readText(r.json, "gem");
+    }
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       "User-Agent":
@@ -758,28 +896,9 @@ async function summarizeSession(model: ModelInfo, transcript: string, signal: Ab
       Accept: "application/json",
     };
     if (model.apiKey) headers.Authorization = `Bearer ${model.apiKey}`;
-    const resp = await fetch(url, {
-      method: "POST",
-      headers,
-      signal,
-      body: JSON.stringify({
-        model: resolveModelId(model),
-        messages: [
-          { role: "system", content: `${SUMMARY_RULES}\n\n${SUMMARY_TEMPLATE}` },
-          { role: "user", content: transcript },
-        ],
-        temperature: 0.2,
-        max_tokens: 1200,
-        stream: false,
-      }),
-    });
-    if (!resp.ok) {
-      trace("turn", `сводка не вышла: HTTP ${resp.status}`);
-      return null;
-    }
-    const json: any = await resp.json();
-    const text = json?.choices?.[0]?.message?.content;
-    return typeof text === "string" && text.trim() ? text.trim() : null;
+    const r = await send(normalizeChatUrl(model.baseUrl), headers, common);
+    if (!r.resp.ok) { trace("turn", `сводка не вышла: HTTP ${r.resp.status}`); return null; }
+    return readText(r.json, "openai");
   } catch (e) {
     trace("turn", `сводка не вышла: ${e instanceof Error ? e.message : String(e)}`);
     return null;
@@ -800,51 +919,77 @@ function takeTail(messages: any[], budgetTokens: number): any[] {
   return out;
 }
 
+/** Измеренный провайдером вход прошлого шага: сколько токенов и при какой длине истории. */
+type MeasuredAnchor = { tokens: number; messages: number };
+const measuredAnchors = new Map<string, MeasuredAnchor>();
+function anchorKey(sessionId: string, model: ModelInfo): string {
+  return `${sessionId}|${model.baseUrl}|${model.modelName}`;
+}
+
+type CompactionOpts = Pick<AgentRunOptions, "sessionId" | "contextWindow" | "onCompacted">;
+
 /**
  * Сжать историю в сводку, если она не влезает в доступный бюджет запроса.
  * Возвращает новую историю: [system…, сводка, хвост] — или исходную, если
  * сжимать нечего/не вышло. Сводка сохраняется по sessionId и переживает
  * перезапуск, поэтому «продолжи» больше не означает «начни заново».
+ *
+ * Порог — от реального окна модели: окно минус max(15 % окна, 16K) под ответ.
+ * Учитывается и измеренный вход последнего ответа (+15 % запаса), а не только
+ * оценка по символам. Хвост держим до 15K токенов.
  */
 async function maybeCompact(
   model: ModelInfo,
   messages: any[],
   tools: { type: "function"; function: unknown }[],
-  options: AgentRunOptions | undefined,
+  options: CompactionOpts | undefined,
   signal: AbortSignal,
+  force = false,
 ): Promise<any[]> {
   if (!options?.sessionId) return messages;
-  if (isAnthropic(model.baseUrl) || isGemini(model.baseUrl)) return messages;
+  const stateKey = anchorKey(options.sessionId, model);
   const key = `${model.baseUrl}|${model.modelName}`;
   const tpm = tpmLimits.get(key);
-  // Окно — не больше того, что провайдер реально отдал в /models.
-  const window = Math.min(options.contextWindow ?? 1_048_576, peekMeta(model)?.ctx ?? 1_048_576);
-  const toolsTokens = Math.ceil(JSON.stringify(tools).length / 3.2);
+  const meta = peekMeta(model);
+  const window = meta?.ctx ?? options.contextWindow ?? 0;
+  if (!Number.isFinite(window) || window <= 0) return messages;
+  const ceiling = contextCeiling(window);
   const maxOut = Math.min(outLimits.get(key) ?? 4096, 4096);
-  const sysChars = messages
-    .filter((m) => m?.role === "system")
-    .reduce((s: number, m: any) => s + (typeof m.content === "string" ? m.content.length : 0), 0);
-  const sysTokens = Math.ceil(sysChars / 3.5);
-  // Пол под бюджет: даже если окно/TPM крошечные, сводка + последняя реплика
-  // полезнее, чем молча выброшенная середина. Дальше shrink всё равно ужмёт.
-  const cap = Math.max(900, historyCapTokens({ window, tpm, toolsTokens, maxOut }) - sysTokens);
+  // TPM тоже ограничивает запрос; вход + будущий ответ не больше минуты.
+  const budgetTotal = tpm ? Math.min(ceiling, Math.max(1_000, tpm - maxOut)) : ceiling;
 
+  const toolsTokens = tokensFromChars(JSON.stringify(tools).length);
   const head = messages.filter((m) => m?.role === "system");
   const body = messages.filter((m) => m?.role !== "system");
-  // system уже вычтен из cap отдельным слагаемым — иначе считали бы дважды.
-  if (!needsCompaction(estimateTokens(body), cap)) return messages;
+  const sysChars = head.reduce((s: number, m: any) => s + (typeof m.content === "string" ? m.content.length : 0), 0);
+  const sysTokens = tokensFromChars(sysChars);
+  const cap = Math.max(600, Math.floor(budgetTotal) - toolsTokens - sysTokens - 300);
 
-  const tail = sanitizeToolHistory(takeTail(body, Math.max(300, Math.floor(cap * 0.45))));
+  const estimatedFull = sysTokens + toolsTokens + estimateTokens(body);
+  const anchor = measuredAnchors.get(stateKey);
+  let measuredFull = 0;
+  if (anchor && messages.length >= anchor.messages) {
+    measuredFull = measuredPrompt(anchor.tokens, estimateTokens(messages.slice(anchor.messages)));
+  }
+  const decisionTokens = Math.max(estimatedFull, measuredFull);
+  if (!force && decisionTokens <= budgetTotal) return messages;
+
+  const tailBudget = Math.min(COMPACT_KEEP_TOKENS, Math.max(300, Math.floor(cap * 0.5)));
+  const tail = sanitizeToolHistory(takeTail(body, tailBudget));
   const rest = body.slice(0, Math.max(0, body.length - tail.length));
   if (rest.length < 3) return messages;
 
-  const transcript = gradeTranscript(rest, Math.min(18_000, Math.floor(cap * 3.2 * 0.9)));
+  const transcript = gradeTranscript(rest, Math.min(18_000, Math.floor(cap * CHARS_PER_TOKEN_RU * 0.9)));
   const summary = await summarizeSession(model, transcript, signal);
   if (!summary) return messages;
 
   await saveSummary(options.sessionId, summary, rest.length);
+  measuredAnchors.delete(stateKey);
   options.onCompacted?.({ covered: rest.length, left: tail.length });
-  trace("turn", `контекст сжат: ${rest.length} сообщ. → сводка ${summary.length} симв, хвост ${tail.length}`);
+  trace(
+    "turn",
+    `контекст сжат (окно ${window}, порог ${Math.floor(budgetTotal)}, оценка ${estimatedFull}${measuredFull ? `, измерено ${measuredFull}` : ""}): ${rest.length} сообщ. → сводка ${summary.length} симв, хвост ${tail.length}`,
+  );
   return [...head, summaryMessage(summary), ...tail];
 }
 
@@ -963,6 +1108,12 @@ async function streamAgentChatInner(
   let toolChoiceRejected = false;
   let compressionOn = true;
   let compressionRatio = 1;
+  // Обработка переполнения контекста: сводка один раз, затем лестница ужатия
+  // 0.85/0.7/0.5/0.35 от ПЕРВОГО отклонённого запроса.
+  let contextStep = 0;
+  let contextCompacted = false;
+  let contextBaseTokens = 0;
+  let suppressAutoCompact = false;
   try {
     const { loadAgentConfig } = await import("./agentConfig");
     const cfg = await loadAgentConfig();
@@ -971,7 +1122,7 @@ async function streamAgentChatInner(
   } catch {}
 
   for (let iter = 0; ; iter++) {
-    if (compressionOn) {
+    if (compressionOn && !suppressAutoCompact) {
       // Сначала пробуем сводку (OpenCode-style): она сохраняет смысл, а не
       // просто режет середину. Если сводка не вышла — старое сжатие.
       const compacted = await maybeCompact(
@@ -982,7 +1133,7 @@ async function streamAgentChatInner(
         ctrl.signal,
       );
       const win = Math.min(options?.contextWindow ?? 1_048_576, peekMeta(model)?.ctx ?? 1_048_576);
-      const winChars = Math.round(win * 3.2 * 0.9);
+      const winChars = Math.round(win * CHARS_PER_TOKEN_RU * 0.9);
       messages =
         compacted === messages
           ? compressContext(messages, compressionRatio, Math.max(MAX_CONTEXT_CHARS, winChars))
@@ -1016,7 +1167,58 @@ async function streamAgentChatInner(
         return;
       }
       callbacks.onRetryEnd?.();
-      callbacks.onError(e instanceof Error ? e.message : String(e), messages);
+      const errText = e instanceof Error ? e.message : String(e);
+      if (classifyError(errText, "Ошибка запроса").kind === "context") {
+        suppressAutoCompact = true;
+        if (!contextBaseTokens) {
+          contextBaseTokens =
+            estimateTokens(messages) + tokensFromChars(JSON.stringify(toolsEnabled ? tools : []).length);
+        }
+        if (!contextCompacted) {
+          contextCompacted = true;
+          const compacted = await maybeCompact(
+            model,
+            messages,
+            toolsEnabled ? (tools as any) : [],
+            options,
+            ctrl.signal,
+            true,
+          );
+          if (compacted !== messages) {
+            messages = compacted;
+            trace("turn", `переполнение контекста: сжал в сводку, повтор запроса`);
+            continue;
+          }
+        }
+        const before = JSON.stringify(messages).length;
+        let retried = false;
+        while (contextStep < 4) {
+          const target = shrinkTarget(contextBaseTokens, contextStep);
+          contextStep++;
+          if (target <= 0) continue;
+          const cand = shrinkMessages(messages, target);
+          // Если ступень не уменьшила тело — сразу следующая, без повтора.
+          if (JSON.stringify(cand).length < before * 0.97) {
+            messages = cand;
+            retried = true;
+            trace(
+              "turn",
+              `переполнение контекста: ступень ${contextStep}/4, цель ${target} ток., история ${before} → ${JSON.stringify(cand).length} симв`,
+            );
+            break;
+          }
+        }
+        if (retried) {
+          callbacks.onStep?.("ужимаю контекст");
+          continue;
+        }
+        callbacks.onError(
+          "Контекст переполнен даже после сжатия. Сократи историю или начни новый чат.",
+          messages,
+        );
+        return;
+      }
+      callbacks.onError(errText, messages);
       return;
     }
 
@@ -1068,6 +1270,14 @@ async function streamAgentChatInner(
     // истории и попадает ли префикс в кэш провайдера.
     if (r.usage) {
       const u = r.usage;
+      // Якорь для порога сжатия: провайдер сам посчитал вход этого шага.
+      // Следующие сообщения добавим оценкой и накинем 15 % запаса.
+      if (options?.sessionId) {
+        measuredAnchors.set(anchorKey(options.sessionId, model), {
+          tokens: u.promptTokens + u.completionTokens,
+          messages: messages.length,
+        });
+      }
       const stepCost = costOf(u, model.modelName);
       console.log(usageLine(iter + 1, u, model.modelName, stepCost));
       addTurn(u, stepCost);
@@ -1389,7 +1599,7 @@ async function agentRequest(
   }
   let tpmTries = 0;
   // Курс «символы → токены» подтягивается по фактическому счёту провайдера.
-  let cpt = 3.5;
+  let cpt = CHARS_PER_TOKEN_RU;
   const headers: Record<string, string> = gem
     ? geminiHeaders(model.apiKey)
     : anth
@@ -1423,11 +1633,11 @@ async function agentRequest(
       tpm: knownTpm,
       charsPerToken: cpt,
       toolsTokens,
-      sysTokens: Math.ceil(String(model.systemPrompt ?? "").length / 3.5),
+      sysTokens: tokensFromChars(String(model.systemPrompt ?? "").length),
       historyChars,
     });
     const inputTokens =
-      Math.ceil(String(model.systemPrompt ?? "").length / 3.5) +
+      tokensFromChars(String(model.systemPrompt ?? "").length) +
       toolsTokens +
       Math.ceil(historyChars / cpt);
     // Окно для сидящего в запросе max_tokens — реальное окно модели из

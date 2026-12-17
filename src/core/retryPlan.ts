@@ -8,6 +8,8 @@
  * Теперь у каждой ветки есть выход.
  */
 
+import { CHARS_PER_TOKEN_RU } from "./contextMath";
+
 export type RetryPlan =
   | { action: "retry-now"; shrinkTo?: number; waitMs?: number }
   | { action: "retry-wait"; waitMs: number }
@@ -89,9 +91,9 @@ export function planBudget(o: {
   /** История, символы (переводим в токены по курсу charsPerToken). */
   historyChars: number;
   /**
-   * Сколько символов приходится на токен. 3.5 верно для английского, но
-   * русский текст и JSON инструментов дают ~2.2–2.8, и провайдер считал
-   * запрос больше потолка при нашей «влезающей» оценке → тот же 413 по кругу.
+   * Сколько символов приходится на токен. Английский — 3.5–4, но русский
+   * текст и JSON инструментов дают ~2.7, и провайдер считал запрос больше
+   * потолка при нашей «влезающей» оценке → тот же 413 по кругу.
    * Курс подтягивается по факту (см. «Requested N» в ответе провайдера).
    */
   charsPerToken?: number;
@@ -101,7 +103,7 @@ export function planBudget(o: {
   // в чат), а это хуже одного честного 413, после которого лимит уже известен.
   if (!o.tpm) return { maxOut: 8192 };
 
-  const cpt = o.charsPerToken && o.charsPerToken > 1 ? o.charsPerToken : 3.5;
+  const cpt = o.charsPerToken && o.charsPerToken > 1 ? o.charsPerToken : CHARS_PER_TOKEN_RU;
   const fixed = o.toolsTokens + o.sysTokens;
   const histTokens = Math.ceil(Math.max(0, o.historyChars) / cpt);
   // Ответ — не больше 40 % потолка и не больше 4096.
