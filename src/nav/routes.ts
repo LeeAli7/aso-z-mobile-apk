@@ -20,7 +20,8 @@ export type RouteName =
   | "Storage"
   | "Settings"
   | "Providers"
-  | "Kanban"
+  | "Board"
+  | "Cron"
   | "Usage";
 
 /** Корневые разделы — ровно те, что видны в панели и рельсе. */
@@ -35,7 +36,8 @@ export const ROOT_ROUTES: RouteName[] = [
 
 /** Второй уровень: экран → его корень. */
 export const CHILD_PARENT: Partial<Record<RouteName, RouteName>> = {
-  Kanban: "Agents",
+  Board: "Agents",
+  Cron: "Agents",
   Usage: "Agents",
   Providers: "Settings",
 };

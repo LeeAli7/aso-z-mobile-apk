@@ -19,7 +19,7 @@ const AGENTS: { icon: string; name: string; desc: string; tag: string | null; ro
   { icon: "terminal", name: "Терминал", desc: "Команды в нативном рантайме", tag: "Открыть", route: "Terminal" },
 ];
 
-type DeptKey = "subagents" | "kanban" | "usage";
+type DeptKey = "subagents";
 
 export function AgentScreen({ navigation }: { navigation: any }) {
   const { theme, t } = useApp();
@@ -27,9 +27,11 @@ export function AgentScreen({ navigation }: { navigation: any }) {
   const isTablet = useIsTablet();
   const [dept, setDept] = useState<DeptKey | null>(null);
 
-  const depts: (DeptDef & { key: DeptKey })[] = [
+  const depts: (DeptDef & { key: "board" | "cron" | DeptKey | "skills" | "usage" })[] = [
+    { key: "board", title: t("kanban_title"), sub: "Задачи и канбан", icon: "board" },
+    { key: "cron", title: "Автозадачи", sub: "Расписание и промпт", icon: "clock" },
     { key: "subagents", title: t("dept_subagents"), sub: `${AGENTS.length}`, icon: "group" },
-    { key: "kanban", title: t("kanban_title"), sub: t("kanban_sub"), icon: "check" },
+    { key: "skills", title: "Навыки", sub: "Настройки → Агент", icon: "bulb" },
     { key: "usage", title: t("usage_title"), sub: t("usage_sub"), icon: "trend" },
   ];
 
@@ -63,9 +65,11 @@ export function AgentScreen({ navigation }: { navigation: any }) {
                   dept={d}
                   theme={theme}
                   onPress={() => {
-                    if (d.key === "kanban") navigation.navigate("Kanban");
+                    if (d.key === "board") navigation.navigate("Board");
+                    else if (d.key === "cron") navigation.navigate("Cron");
                     else if (d.key === "usage") navigation.navigate("Usage");
-                    else setDept(d.key);
+                    else if (d.key === "skills") navigation.navigate("Settings", { dept: "agent", ts: Date.now() });
+                    else setDept("subagents");
                   }}
                 />
               </View>

@@ -87,12 +87,20 @@ async function savePref(name: string, value: string) {
 
 type DeptKey = "account" | "agent" | "appearance" | "voice" | "memory" | "security" | "data" | "about";
 
-export function SettingsScreen({ navigation }: { navigation: any }) {
+export function SettingsScreen({ navigation, route }: { navigation: any; route?: any }) {
   const { state, theme, dispatch, t } = useApp();
   const insets = useSafeAreaInsets();
   const isTablet = useIsTablet();
 
   const [dept, setDept] = useState<DeptKey | null>(null);
+  // Переход по ссылке из хаба «Агенты»: сразу открыть нужный отдел.
+  const linkDept = route?.params?.dept as DeptKey | undefined;
+  const linkTs = route?.params?.ts;
+  useEffect(() => {
+    if (linkDept && ["account", "agent", "appearance", "voice", "memory", "security", "data", "about"].includes(linkDept)) {
+      setDept(linkDept);
+    }
+  }, [linkDept, linkTs]);
   // Уведомления о результате работы агента (тумблер в отделе «Агент»).
   const [notifyOn, setNotifyOn] = useState(true);
   useEffect(() => { void notifyEnabled().then(setNotifyOn); }, []);

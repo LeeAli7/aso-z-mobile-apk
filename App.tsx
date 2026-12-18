@@ -26,7 +26,8 @@ import { SettingsScreen } from "./src/screens/SettingsScreen";
 import { ProvidersScreen } from "./src/screens/ProvidersScreen";
 import { AgentScreen } from "./src/screens/AgentScreen";
 import { ConnectorsScreen } from "./src/screens/ConnectorsScreen";
-import { KanbanScreen } from "./src/screens/KanbanScreen";
+import { BoardScreen } from "./src/screens/BoardScreen";
+import { CronScreen } from "./src/screens/CronScreen";
 import { UsageScreen } from "./src/screens/UsageScreen";
 import { OnboardingScreen } from "./src/screens/OnboardingScreen";
 import { TerminalScreen } from "./src/screens/TerminalScreen";
@@ -210,7 +211,8 @@ function RootNav() {
       <Stack.Screen name="Agents" component={AgentScreen} />
       <Stack.Screen name="Providers" component={ProvidersScreen} />
       <Stack.Screen name="Connectors" component={ConnectorsScreen} />
-      <Stack.Screen name="Kanban" component={KanbanScreen} />
+      <Stack.Screen name="Board" component={BoardScreen} />
+      <Stack.Screen name="Cron" component={CronScreen} />
       <Stack.Screen name="Usage" component={UsageScreen} />
       <Stack.Screen name="Terminal" component={TerminalScreen} />
       <Stack.Screen name="Storage" component={StorageScreen} />
