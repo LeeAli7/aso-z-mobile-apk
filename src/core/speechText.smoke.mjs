@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { normalizeForSpeech, speakableText } from "./speechText.ts";
 
 // Числа, единицы и паузы.
-assert.equal(normalizeForSpeech("12 пм, энергия 5 эВ."), "двенадцать пикоме́тров, эне́ргия пять электронво́льт.");
+assert.equal(normalizeForSpeech("12 пм, энергия 5 эВ."), "двенадцать пикоме́тров, эне́ргия пять электро́нвольт.");
 assert.equal(normalizeForSpeech("Скорость 3,5 км/ч."), "Ско́рость три целых пять десятых киломе́тра в час.");
 assert.equal(normalizeForSpeech("5% и 1% и 2%"), "пять проце́нтов и один проце́нт и два проце́нта");
 assert.equal(normalizeForSpeech("-5 °C"), "минус пять гра́дусов Це́льсия");
@@ -26,5 +26,5 @@ assert.equal(
 assert.equal(normalizeForSpeech("замок, договор, звонит, красивее"), "замок, догово́р, звони́т, краси́вее");
 
 // Markdown чистится до нормализации.
-assert.equal(speakableText("**Ответ:** 5 эВ и `код`"), "Ответ: пять электронво́льт и код");
+assert.equal(speakableText("**Ответ:** 5 эВ и `код`"), "Ответ: пять электро́нвольт и код");
 console.log("ok: speechText");
