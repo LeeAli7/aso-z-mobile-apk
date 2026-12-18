@@ -1297,6 +1297,10 @@ async function streamAgentChatInner(
       return;
     }
 
+    // Раздумья шага по времени идут раньше текста: сначала мысль отдельным
+    // шагом цепочки, потом текст ответа (а не наоборот — иначе мысль
+    // приклеивалась к финальному сообщению).
+    if (r.reasoning) callbacks.onThinking?.(r.reasoning);
     if (r.text) {
       lastText = r.text;
       // Простыню кода в чат НЕ отдаём: сначала решаем, не попросить ли модель
@@ -1324,7 +1328,6 @@ async function streamAgentChatInner(
             : null;
       if (!dumpNudge) callbacks.onToken(r.text);
     }
-    if (r.reasoning) callbacks.onThinking?.(r.reasoning);
     // Учёт токенов (Hermes: usage) — fire-and-forget, UI читает usage.ts.
     // Пишем каждый шаг в журнал: по нему видно, растёт ли цена из-за объёма
     // истории и попадает ли префикс в кэш провайдера.

@@ -88,7 +88,6 @@ import { ensureServiceIdle, ensureBatteryExemption, serviceDiagnostics, serviceL
 import { BgIndicator } from "../components/BgTasksSheet";
 import { BgTasksPopover, type PopoverTask } from "../components/BgTasksPopover";
 import { renderMarkdown, inlineFormulaText } from "../components/Markdown";
-import { ThinkingBlock } from "../components/kimi/ThinkingBlock";
 import { ToolCard } from "../components/kimi/ToolCard";
 import { fonts } from "../theme/tokens";
 import { parseFileBlocks, writeAgentFile } from "../core/agentFiles";
@@ -1818,6 +1817,10 @@ const cornerStyle = useAnimatedStyle(() => ({
       const onToken = (tok: string) => {
         if (finalized || getRun(sid).stop) return;
         if (getRun(sid).runId !== runId) return;
+        // Текст ответа начался — мысль этого шага закончилась и остаётся
+        // отдельным шагом цепочки; следующая мысль (после инструмента) будет
+        // новым сообщением, а не приклейкой к финальному ответу.
+        if (thinkId) { closeMsg(thinkId); thinkId = null; }
         const st = streamStatsRef.current[sid];
         if (st && !st.first) {
           st.first = Date.now();
@@ -1886,21 +1889,13 @@ const cornerStyle = useAnimatedStyle(() => ({
           });
         }
       };
-      // Раздумья: отдельное сообщение (своя карточка в блоке цепочки).
-      // streaming=true только ПОКА модель думает; при старте команды гаснет.
-      // Если думалка пришла ПОСЛЕ начала текста (plain-путь, без тулов) — приклеиваем
-      // её к текстовому сообщению: она рендерится НАД ответом, а не отдельным блоком снизу.
+      // Раздумья: ВСЕГДА отдельное сообщение — свой шаг в цепочке по времени.
+      // Никогда не приклеиваем мысль к текстовому/финальному сообщению: иначе
+      // Bubble рисует «Думаю» внутри финального ответа, а мысль после
+      // инструмента оказывается не отдельным шагом цепочки.
       const onThinking = (thinking: string) => {
         if (getRun(sid).stop) return;
         beat(sid);
-        // Порядок «раздумья → ответ» должен быть ВСЕГДА, даже если провайдер
-        // отдал reasoning-чанки уже после первых токенов ответа (бывает у
-        // reasoning-моделей и при ретраях): в этом случае думалка приклеивается
-        // к текстовому сообщению и рисуется НАД ним, а не отдельной карточкой снизу.
-        if (!thinkId && textId) {
-          dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: textId, patch: { thinking, streaming: true } });
-          return;
-        }
         if (!thinkId) {
           thinkId = genId();
           dispatch({ type: "ADD_MSG", sessionId: sid, msg: { id: thinkId, role: "assistant", content: "", thinking, streaming: true } });
@@ -2604,10 +2599,14 @@ const cornerStyle = useAnimatedStyle(() => ({
         };
         for (const m of chain) {
           if (m.content && !m.tool) {
-            // Раздумья этого сообщения рисуются внутри Bubble — над текстом.
-            // В стекло их НЕ дублируем: раньше выходило два «Думаю» подряд.
+            // Старые сессии могли сохранить мысль внутри текстового сообщения:
+            // выносим её отдельным шагом в цепочку, Bubble получает только текст.
+            if (m.thinking) {
+              buf.push({ ...m, id: `${m.id}:think`, content: "", thinking: m.thinking, streaming: false });
+            }
             pushBuf();
-            groups.push({ id: m.id, kind: "single", msg: m });
+            const { thinking: _thinking, ...textMsg } = m;
+            groups.push({ id: m.id, kind: "single", msg: textMsg as Msg });
           } else {
             buf.push(m);
           }
@@ -3858,12 +3857,12 @@ function Bubble({ msg, theme, t, onCopy, onShare, onEdit, onLongPress, showActio
   // Стриминг: НИКАКИХ точек-заглушек и скрытия контента — текст рендерится
   // по мере поступления токенов (раньше `streaming` прятал контент до конца —
   // пользователь видел «нет стриминга»: всё появлялось разом).
-  if (msg.streaming && !msg.content && !msg.thinking && !msg.tool) {
+  if (msg.streaming && !msg.content && !msg.tool) {
     return null;
   }
-  // Пустая карточка (ни текста, ни раздумий, ни инструмента) — не рисуем:
-  // думалка, из которой взяли ответ, гасится в gateway и остаётся пустой.
-  if (!msg.content && !msg.thinking && !msg.tool && !msg.error) {
+  // Пустая карточка (ни текста, ни инструмента) — не рисуем:
+  // мысли живут только в цепочке шагов, не в финальном пузыре.
+  if (!msg.content && !msg.tool && !msg.error) {
     return null;
   }
   // Старые сообщения с ошибкой в тексте: сама ошибка больше не рисуется —
@@ -3914,16 +3913,9 @@ function Bubble({ msg, theme, t, onCopy, onShare, onEdit, onLongPress, showActio
         </View>
         </View>
       ) : (
-        // ассистент: БЕЗ рамки и фона — как в Kimi, markdown прямо на фоне чата
+        // ассистент: БЕЗ рамки и фона — как в Kimi, markdown прямо на фоне чата.
+        // Мысли сюда не попадают — они только в цепочке шагов хода.
         <View>
-          {msg.thinking ? (
-            <ThinkingBlock
-              text={msg.thinking}
-              status={msg.streaming ? "thinking" : "done"}
-              theme={theme}
-              onOpen={() => onOpenDetail?.(msg)}
-            />
-          ) : null}
           {msg.error ? (
             <View style={{ marginTop: 6, padding: 12, borderRadius: 20, borderWidth: 1, borderColor: theme.danger }}>
               <Text style={{ color: theme.danger, fontSize: 13 }}>{msg.error}</Text>
@@ -4011,12 +4003,13 @@ const MsgRow = React.memo(
       // не дублируются, иначе это два места про одно и то же.
       const msgs: any[] = g.msgs;
       const live = msgs.some((m) => m.streaming || m.toolState === "loading");
-      const lastTool = [...msgs].reverse().find((m) => m.tool);
-      const lastThink = [...msgs].reverse().find((m) => m.thinking);
-      const raw = lastTool?.tool
-        ? String(lastTool.tool).trim().split("\n")[0]
-        : lastThink?.thinking
-          ? String(lastThink.thinking).trim().split("\n")[0]
+      // Свёрнутая строка показывает ПОСЛЕДНИЙ по времени шаг: мысль после
+      // инструмента видна сразу, а не прячется за старым вызовом.
+      const lastStep = [...msgs].reverse().find((m) => m.tool || m.thinking);
+      const raw = lastStep?.tool
+        ? String(lastStep.tool).trim().split("\n")[0]
+        : lastStep?.thinking
+          ? String(lastStep.thinking).trim().split("\n")[0]
           : "";
       const status = raw.length > 76 ? `${raw.slice(0, 76)}…` : raw;
       return (
