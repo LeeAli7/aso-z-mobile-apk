@@ -18,7 +18,7 @@ import { Theme, ThemeName, themes } from "../theme/tokens";
 import { Lang } from "../i18n";
 import { ModelInfo, loadModels, ChatMessage } from "../core/gateway";
 import { listCustomProviders, providersToModels } from "../core/providers";
-import { markInterrupted } from "../core/recover";
+import { recoverOnLoad } from "../core/recover";
 import { loadApiBase } from "../core/env";
 
 /* ── Types ─────────────────────────────────────────────── */
@@ -373,7 +373,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 // failed, чтобы в чате появилась кнопка «Повторить». Иначе
                 // остаётся обрубок ответа или сообщение без ответа — без
                 // ошибки и без кнопки, «задача не идёт, тишина».
-                markInterrupted(s.messages);
+                recoverOnLoad(s.messages, s.updatedAt ?? s.createdAt ?? 0);
               }
               dispatch({ type: "SET_SESSIONS", sessions });
               const savedActive = activeRaw && sessions.some((s) => s.id === activeRaw)

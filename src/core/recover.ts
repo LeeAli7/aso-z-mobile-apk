@@ -16,12 +16,16 @@
 
 export interface StoredMsg {
   role?: string;
+  content?: unknown;
   streaming?: boolean;
   pending?: boolean;
   failed?: boolean;
   /** Ход оборван не сетью, а смертью процесса — такой можно продолжить сам. */
   interrupted?: boolean;
 }
+
+/** Свежий оборванный ход продолжаем сами; старый — оставляем как есть. */
+export const INTERRUPT_RESUME_MS = 30 * 60_000;
 
 /** Есть ли в переписке след оборванного хода. */
 export function isInterrupted(messages: StoredMsg[]): boolean {
@@ -59,4 +63,42 @@ export function markInterrupted<T extends StoredMsg>(messages: T[]): boolean {
     if (m && m.pending) m.pending = false;
   }
   return recovered;
+}
+
+/**
+ * Загрузка сессий на старте. Свежий оборванный ход помечаем как interrupted
+ * (ChatScreen сам его продолжит). Старые сессии не чиним и не показываем как
+ * ошибку: снимаем «в полёте» и failed/interrupted у неотвеченного хвоста,
+ * чтобы при открытии не было ни ложной ошибки, ни кнопки «Повторить».
+ */
+export function recoverOnLoad<T extends StoredMsg>(
+  messages: T[],
+  updatedAt: number,
+  now = Date.now(),
+): boolean {
+  if (!Array.isArray(messages) || messages.length === 0) return false;
+  if (now - (updatedAt || 0) <= INTERRUPT_RESUME_MS) {
+    return markInterrupted(messages);
+  }
+  for (const m of messages) {
+    if (!m) continue;
+    if (m.streaming) m.streaming = false;
+    if (m.pending) m.pending = false;
+  }
+  let lastUser = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === "user") { lastUser = i; break; }
+  }
+  if (lastUser < 0) return false;
+  const answered = messages.slice(lastUser + 1).some((m) => {
+    if (m?.role !== "assistant") return false;
+    const c = m.content;
+    return typeof c === "string" && c.trim().length > 0;
+  });
+  if (answered) return false;
+  const tail = messages[lastUser];
+  let changed = false;
+  if (tail.failed) { delete tail.failed; changed = true; }
+  if (tail.interrupted) { delete tail.interrupted; changed = true; }
+  return changed;
 }

@@ -1154,6 +1154,14 @@ async function streamAgentChatInner(
   let contextBaseTokens = 0;
   let contextToolsTokens = 0;
   let suppressAutoCompact = false;
+  // Финальный assistant обязан попасть в историю: иначе следующий ход видит
+  // вопрос пользователя без ответа и повторяет его. Пишем ровно один раз.
+  const pushFinalAssistant = (text: string) => {
+    const content = String(text ?? "");
+    const last: any = messages[messages.length - 1];
+    if (last && last.role === "assistant" && !last.tool_calls && String(last.content ?? "") === content) return;
+    messages.push({ role: "assistant", content });
+  };
   try {
     const { loadAgentConfig } = await import("./agentConfig");
     const cfg = await loadAgentConfig();
@@ -1455,7 +1463,9 @@ async function streamAgentChatInner(
         messages.push({ role: "user", content: "[System: ответ пустой — ответь на вопрос пользователя.]" });
         continue;
       }
-      callbacks.onDone(r.text || lastText, messages);
+      const finalText = r.text || lastText;
+      pushFinalAssistant(finalText);
+      callbacks.onDone(finalText, messages);
       return;
     }
 
@@ -1547,15 +1557,16 @@ async function streamAgentChatInner(
     }
     if (iter >= HARD_GUARD - 1) {
       toolsEnabled = false;
-      callbacks.onDone(
+      const finalText =
         lastText ||
-          "Остановился: за один ход набралось 500 шагов — похоже, я хожу по кругу. Скажи «продолжай», и я продолжу с этого места.",
-        messages,
-      );
+        "Остановился: за один ход набралось 500 шагов — похоже, я хожу по кругу. Скажи «продолжай», и я продолжу с этого места.";
+      pushFinalAssistant(finalText);
+      callbacks.onDone(finalText, messages);
       return;
     }
   }
 
+  pushFinalAssistant(lastText);
   callbacks.onDone(lastText, messages);
 }
 

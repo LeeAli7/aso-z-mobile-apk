@@ -1675,6 +1675,7 @@ const cornerStyle = useAnimatedStyle(() => ({
       // новым чатом). Теперь флаг снимается в любом случае.
       let wd: ReturnType<typeof setInterval> | null = null;
       let finalizePromise: Promise<void> | null = null;
+      let persistOnCrash: (() => void) | null = null;
       try {
       const cur = state.sessions.find((s) => s.id === sid);
       // ВАЖНО: включаем текущее сообщение в историю — иначе модель не видит вопрос.
@@ -1757,6 +1758,37 @@ const cornerStyle = useAnimatedStyle(() => ({
 
       let acc = "";
       let textAcc = "";
+      // ── История агента: финальный assistant сохраняем во всех ветках хода ──
+      // Без него следующий запрос видит вопрос пользователя без ответа, и
+      // модель повторяет уже сказанное. Пишем один раз за ход.
+      const STOP_MARK = "[Ответ прерван: остановлено пользователем]";
+      const ERROR_MARK = "[Ответ прерван: ошибка]";
+      let historySaved = false;
+      const persistHistory = (base: ChatMessage[], finalText: string, mark?: string) => {
+        if (historySaved) return;
+        historySaved = true;
+        const arr: any[] = Array.isArray(base) ? [...base] : [];
+        const raw = String(finalText ?? "").trim();
+        const content = mark ? (raw ? `${raw}\n\n${mark}` : mark) : raw;
+        const last: any = arr[arr.length - 1];
+        if (last && last.role === "assistant" && !last.tool_calls) {
+          if (mark) arr.push({ role: "assistant", content });
+          else arr[arr.length - 1] = { ...last, content };
+        } else {
+          arr.push({ role: "assistant", content });
+        }
+        const trimmed = sanitizeToolHistory(
+          arr
+            .filter((m) => m.role !== "system")
+            .slice(-30)
+            .map((m) => {
+              const c = typeof m.content === "string" ? m.content : "";
+              return c.length > 6000 ? { ...m, content: c.slice(0, 6000) + "\n…(обрезано)" } : m;
+            }),
+        );
+        dispatch({ type: "UPDATE_SESSION", sessionId: sid, patch: { agentHistory: trimmed } });
+      };
+      persistOnCrash = () => persistHistory(chatMessages, textAcc || acc, getRun(sid).stop ? STOP_MARK : ERROR_MARK);
       let thinkId: string | null = null;
       let textId: string | null = null;
       let agentTokAt = 0;
@@ -1957,6 +1989,7 @@ const cornerStyle = useAnimatedStyle(() => ({
               patch: { toolState: "done", toolOutput: "(остановлено)" },
             });
           }
+          persistHistory(chatMessages, textAcc || acc, STOP_MARK);
           finishRun(sid, runId);
           return;
         }
@@ -2030,7 +2063,11 @@ const cornerStyle = useAnimatedStyle(() => ({
         if (finalized) return;
         finalized = true;
         cancelPaint();
-        if (getRun(sid).stop) { finishRun(sid, runId); return; } // abort по Стоп — не показываем ошибку
+        if (getRun(sid).stop) {
+          persistHistory(chatMessages, textAcc || acc, STOP_MARK);
+          finishRun(sid, runId);
+          return;
+        } // abort по Стоп — не показываем ошибку
         if (/^aborted$/i.test(String(err ?? "").trim())) { finishRun(sid, runId); return; } // это сторож, он объяснит сам
         closeMsg(thinkId);
         thinkId = null;
@@ -2057,20 +2094,11 @@ const cornerStyle = useAnimatedStyle(() => ({
         // При продолжении помечаем ТО ЖЕ сообщение, что и в прошлый раз, —
         // вторая красная кнопка в цепочке не появляется.
         dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: opts?.resumeMsgId ?? userMsgId, patch: { failed: true, pending: false } });
-        // Даже при сбое сохраняем то, что агент успел сделать: иначе следующий
-        // ход начинается «с чистого листа» и модель отвечает «привет».
-        if (Array.isArray(partial) && partial.length > 0) {
-          const trimmed = sanitizeToolHistory(
-            partial
-              .filter((m) => m.role !== "system")
-              .slice(-30)
-              .map((m) => {
-                const c = typeof m.content === "string" ? m.content : "";
-                return c.length > 6000 ? { ...m, content: c.slice(0, 6000) + "\n…(обрезано)" } : m;
-              }),
-          );
-          dispatch({ type: "UPDATE_SESSION", sessionId: sid, patch: { agentHistory: trimmed } });
-        }
+        // Даже при сбое сохраняем то, что агент успел сделать, и финальный
+        // assistant с пометкой обрыва: иначе следующий ход «забывает» ответ.
+        const partialBase =
+          Array.isArray(partial) && partial.length > 0 ? (partial as ChatMessage[]) : chatMessages;
+        persistHistory(partialBase, textAcc || acc, ERROR_MARK);
         showError(err);
         // Сбой — тоже событие: в фоне человек иначе узнает о нём, только
         // открыв приложение. В открытом приложении баннер уже показан.
@@ -2117,23 +2145,21 @@ const cornerStyle = useAnimatedStyle(() => ({
             onRetryEnd: () => setRetry(null),
             onStep: (label) => setStep({ sid, label }),
             onDone: (finalText, messages) => {
+              // Сначала история: финальный ответ (или частичный с пометкой при
+              // Стопе) обязан попасть в agentHistory до следующего хода.
+              if (getRun(sid).stop) {
+                const base = Array.isArray(messages) && messages.length > 0 ? (messages as ChatMessage[]) : chatMessages;
+                persistHistory(base, textAcc || acc || finalText, STOP_MARK);
+              } else if (Array.isArray(messages) && messages.length > 0) {
+                persistHistory(messages as ChatMessage[], finalText || "");
+              } else {
+                persistHistory(chatMessages, finalText || "");
+              }
               finalizePromise = finalize(finalText).catch((e) => traceErr("финал хода", e));
               // ── Сохраняем полную tool-историю хода (как Hermes messages[]):
               // assistant с tool_calls + tool-результаты. При следующем сообщении
               // она пойдёт модели целиком — агент ПОМНИТ выполненные команды.
               // Обрезаем: не тащим системный промпт и гигантские выводы.
-              if (Array.isArray(messages) && messages.length > 0) {
-                const trimmed = sanitizeToolHistory(
-                  messages
-                    .filter((m) => m.role !== "system")
-                    .slice(-30)
-                    .map((m) => {
-                      const c = typeof m.content === "string" ? m.content : "";
-                      return c.length > 6000 ? { ...m, content: c.slice(0, 6000) + "\n…(обрезано)" } : m;
-                    }),
-                );
-                dispatch({ type: "UPDATE_SESSION", sessionId: sid, patch: { agentHistory: trimmed } });
-              }
               // ── Self-improve (P1.3): после сложного хода (2+ тула) тихо анализируем ──
               // Скрытый ревьюер после каждого хода с 2+ тулами — это ещё один
               // агентский цикл запросов к той же модели. На бесплатных тарифах
@@ -2161,7 +2187,11 @@ const cornerStyle = useAnimatedStyle(() => ({
           onRetry: setRetry,
           onRetryEnd: () => setRetry(null),
           onStep: (label) => setStep({ sid, label }),
-          onDone: (clean) => { finalizePromise = finalize(clean || acc).catch((e) => traceErr("финал хода", e)); },
+          onDone: (clean) => {
+            if (getRun(sid).stop) persistHistory(chatMessages, textAcc || acc || clean, STOP_MARK);
+            else persistHistory(chatMessages, clean || acc || "");
+            finalizePromise = finalize(clean || acc).catch((e) => traceErr("финал хода", e));
+          },
           onError,
         }, ctrl.signal, { contextWindow: prefs.ctxWindow, reasoning: prefs.reasoning, sessionId: sid });
       }
@@ -2172,6 +2202,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         delete stallReasonRef.current[sid];
         if (!stall) console.warn("[chat] ход упал мимо onError:", e?.message ?? e);
         traceErr("ход агента", e, { стоп: getRun(sid).stop, сторож: stall ?? null });
+        persistOnCrash?.();
         if (!getRun(sid).stop) void notifyTurnFailed({ sessionName: active?.name, reason: stall || String(e?.message ?? e), lang: state.lang });
         dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: opts?.resumeMsgId ?? userMsgId, patch: { failed: true, pending: false } });
         if (!getRun(sid).stop) showError(stall || String(e?.message ?? e));
