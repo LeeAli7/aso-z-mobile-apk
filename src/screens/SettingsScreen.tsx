@@ -24,7 +24,6 @@ import { useApp } from "../store/AppStore";
 import { useIsTablet } from "../layout/useIsTablet";
 import { fonts } from "../theme/tokens";
 import Toggle from "../design-system/components/Toggle";
-import { Lang } from "../i18n";
 import { TextField, PrimaryButton } from "../components/ui";
 import { requestSync, pollSync, fetchProfile } from "../core/sync";
 import { saveAgentConfig } from "../core/agentConfig";
@@ -186,9 +185,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
   }, [state.token, state.profile, dispatch]);
 
-  const setLang = (l: Lang) => dispatch({ type: "SET_LANG", lang: l });
-
-  // пресеты агента (локальный стор до движка agent-config)
+  // Пресеты агента (локальный стор до движка agent-config).
   const [prefs, setPrefs] = useState<Record<string, string>>(PREF_DEFAULTS);
   useEffect(() => { void loadPrefs().then(setPrefs); }, []);
 
@@ -380,8 +377,8 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   const depts: (DeptDef & { key: DeptKey })[] = [
     { key: "account", title: t("grp_acc"), sub: isSynced ? `@${state.profile?.username}` : t("not_connected"), icon: "send" },
     { key: "agent", title: t("grp_agent"), sub: `${prefs.approvals}`, icon: "bolt" },
-    { key: "appearance", title: t("grp_appearance"), sub: `${state.theme} · ${state.lang}`, icon: "eye" },
-    { key: "voice", title: t("grp_voice"), sub: voiceCfg ? `${voiceCfg.sttLang} · ${voiceCfg.ttsRate}×` : "—", icon: "mic" },
+    { key: "appearance", title: t("grp_appearance"), sub: state.theme, icon: "eye" },
+    { key: "voice", title: t("grp_voice"), sub: voiceCfg ? `${voiceCfg.ttsRate}×` : "—", icon: "mic" },
     { key: "memory", title: t("grp_memory"), sub: prefs.memoryEnabled === "1" ? t("connected") : t("not_connected"), icon: "bulb" },
     { key: "security", title: t("grp_security"), sub: prefs.redactSecrets === "1" ? t("connected") : t("not_connected"), icon: "check-circle" },
     { key: "data", title: t("grp_data"), sub: t("subscription"), icon: "box" },
@@ -639,14 +636,6 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
                 она не подчиняется.
               </Text>
             </View>
-            <DeptDivider theme={theme} />
-            <View style={{ padding: 14, backgroundColor: theme.surface }}>
-              <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 8 }}>Язык</Text>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <Chip label="RU" active={state.lang === "ru"} onPress={() => setLang("ru")} />
-                <Chip label="EN" active={state.lang === "en"} onPress={() => setLang("en")} />
-              </View>
-            </View>
           </View>
         )}
 
@@ -690,20 +679,6 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
             </View>
             <DeptDivider theme={theme} />
             <View style={{ padding: 14, backgroundColor: theme.surface }}>
-              <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 8 }}>Язык распознавания</Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {([["ru-RU", "Русский"], ["en-US", "English"]] as const).map(([code, label]) => (
-                  <Chip
-                    key={code}
-                    label={label}
-                    active={(voiceCfg?.sttLang || "ru-RU") === code}
-                    onPress={() => void patchVoice({ sttLang: code, ttsLang: code })}
-                  />
-                ))}
-              </View>
-            </View>
-            <DeptDivider theme={theme} />
-            <View style={{ padding: 14, backgroundColor: theme.surface }}>
               <Button
                 title="Проверить голос"
                 variant="ghost"
@@ -713,7 +688,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
                     return;
                   }
                   const cfg = voiceCfg || (await loadVoiceConfig());
-                  const sample = cfg.sttLang.startsWith("en")
+                  const sample = cfg.ttsLang.startsWith("en")
                     ? "Hello. This is the Aso voice. You can change voice and speed here."
                     : "Привет. Это голос Aso. Голос и скорость можно поменять здесь.";
                   const ok = await speakText(sample, { cfg });

@@ -3931,16 +3931,18 @@ function Bubble({ msg, theme, t, onCopy, onShare, onEdit, onLongPress, showActio
                 <Pressable onPress={onCopy} accessibilityLabel="Копировать" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
                   <AppIcon name="copy" size={17} color={theme.dim} />
                 </Pressable>
-                <Pressable
-                  onPress={async () => {
-                    const ok = await speakText(msg.content);
-                    if (!ok) showToast("err", "Озвучка недоступна в этой сборке");
-                  }}
-                  accessibilityLabel="Озвучить сообщение"
-                  style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-                >
-                  <AppIcon name="sound" size={18} color={theme.dim} />
-                </Pressable>
+                {!user && (
+                  <Pressable
+                    onPress={async () => {
+                      const ok = await speakText(msg.content);
+                      if (!ok) showToast("err", "Озвучка недоступна в этой сборке");
+                    }}
+                    accessibilityLabel="Озвучить ответ"
+                    style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+                  >
+                    <AppIcon name="sound" size={18} color={theme.dim} />
+                  </Pressable>
+                )}
                 <Pressable onPress={onShare} accessibilityLabel="Поделиться" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
                   <AppIcon name="share" size={17} color={theme.dim} />
                 </Pressable>
@@ -4117,11 +4119,12 @@ function MsgMenu({
 
   const canEdit = m.role === "user";
   const canRetry = m.role === "assistant" && (!!m.content || !!m.error);
+  const canSpeak = m.role === "assistant" && !!m.content;
   const rows = [
     ...(canEdit ? [{ key: "edit", label: "Изменить", icon: "edit" as AppIconName, danger: false }] : []),
     ...(canRetry ? [{ key: "retry", label: "Повторить", icon: "refresh" as AppIconName, danger: false }] : []),
     { key: "copy", label: "Копировать", icon: "copy" as AppIconName, danger: false },
-    { key: "speak", label: "Озвучить", icon: "sound" as AppIconName, danger: false },
+    ...(canSpeak ? [{ key: "speak", label: "Озвучить", icon: "sound" as AppIconName, danger: false }] : []),
     { key: "share", label: "Поделиться", icon: "share" as AppIconName, danger: false },
     { key: "del", label: "Удалить", icon: "delete" as AppIconName, danger: true },
   ];
