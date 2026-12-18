@@ -15,6 +15,7 @@ import { runTodoOps, TodoOp } from "./todo";
 import { listSkills, viewSkill, saveSkill, deleteSkill, resolveSkillsDir } from "./skills";
 import { webSearch, formatSearchResults } from "./webSearch";
 import { runDelegation, DelegateTask, formatDelegationResults } from "./delegation";
+import { ASO_FILES_DIR, resolveFileToolPath } from "./filePaths";
 
 export interface ToolSpec {
   name: string;
@@ -439,53 +440,29 @@ function envHome(prefix: string): string {
 registerTool({
   name: "list_files",
   description:
-    "Список файлов в директории проекта/рабочей области пользователя. " +
-    "Используй, чтобы узнать структуру файлов перед чтением или изменением.",
+    "Список файлов в директории. Пользовательские папки не ограничены; " +
+    "без пути — рабочая папка по умолчанию /storage/emulated/0/Aso/files.",
   parameters: {
     type: "object",
     properties: {
       path: {
         type: "string",
-        description: "Путь к директории (относительный — от корня ASO — или абсолютный). Без пути — корень ASO.",
+        description:
+          "Путь к директории (абсолютный или относительный: Download/…, Documents/…, files/…; " +
+          "без пути — Aso/files).",
       },
     },
   },
   handler: async (args, ctx): Promise<string> => {
     if (!runtimeAvailable()) return "рантайм доступен только на Android";
-    const p = String(args.path ?? "").trim() || ctx.cwd || ".";
-    // защита от выхода за пределы: разрешаем относительные пути и $HOME
-    if (p.startsWith("/data") || p.startsWith("../") || p.includes("..\\")) {
-      return "ошибка: разрешены только относительные пути или $HOME";
-    }
+    const raw = String(args.path ?? "").trim();
+    const res = resolveFileToolPath(raw || ASO_FILES_DIR);
+    if (res.error) return res.error;
+    const p = res.path!;
     const r = await runCommandCapture(`ls -la "${p}" 2>&1`, ctx.projectId, ctx.cwd);
     return r.ok ? (r.output?.trim() || "(пусто)").slice(0, 6000) : `ошибка: ${r.error || `exit ${r.code}`}`;
   },
 });
-
-/* ── Проверка путей ──────────────────────────────────────────────────────────
- * Пути подставляются в shell-команды, поэтому: (1) не даём символам ломать
- * команду, (2) не пускаем агента в системные каталоги, где правки ломают
- * рантайм. Рабочие папки пользователя (Downloads, $HOME, проект) разрешены.
- */
-function pathProblem(p: string): string | null {
-  if (!p) return "ошибка: нужен путь";
-  if (/["`$;|&\n\r]/.test(p)) return "ошибка: в пути есть недопустимые символы";
-  // нормализуем: иначе "sub/../../data/x" проходил мимо блок-листа
-  const norm = "/" + p
-    .replace(/^~\/?/, "")
-    .split("/")
-    .reduce<string[]>((acc, part) => {
-      if (!part || part === ".") return acc;
-      if (part === "..") { acc.pop(); return acc; }
-      acc.push(part);
-      return acc;
-    }, [])
-    .join("/");
-  const blocked = ["/data/", "/system/", "/proc/", "/dev/", "/sys/"];
-  if (blocked.some((b) => norm.startsWith(b) || norm === b.slice(0, -1))) return "ошибка: системный путь защищён";
-  if (norm.includes("/../")) return "ошибка: выход за пределы каталога запрещён";
-  return null;
-}
 
 registerTool({
   name: "read_file",
@@ -496,16 +473,20 @@ registerTool({
     properties: {
       path: {
         type: "string",
-        description: "Путь к файлу (относительный путь проекта или абсолютный).",
+        description:
+          "Путь к файлу. По умолчанию Aso/files (простое имя файла); явно названную пользователем " +
+          "папку (абсолютный путь, Download/…, Documents/…) не заменяй.",
       },
     },
     required: ["path"],
   },
   handler: async (args, ctx): Promise<string> => {
     if (!runtimeAvailable()) return "рантайм доступен только на Android";
-    const p = String(args.path ?? "").trim();
-    const bad = pathProblem(p);
-    if (bad) return bad;
+    const raw = String(args.path ?? "").trim();
+    if (!raw) return "ошибка: нужен путь";
+    const res = resolveFileToolPath(raw);
+    if (res.error) return res.error;
+    const p = res.path!;
     // limit=8000: иначе рантайм режет файл на 4000 и обещание «до 8000» не выполнялось
     const r = await runCommandCapture(`cat "${p}" 2>&1`, ctx.projectId, ctx.cwd, 8600);
     if (!r.ok) return `ошибка чтения: ${r.error || r.output || `exit ${r.code}`}`;
@@ -524,7 +505,9 @@ registerTool({
     properties: {
       path: {
         type: "string",
-        description: "Путь к файлу (относительный путь проекта или абсолютный).",
+        description:
+          "Путь к файлу. По умолчанию Aso/files (простое имя файла); явно названную пользователем " +
+          "папку (абсолютный путь, Download/…, Documents/…) не заменяй.",
       },
       content: {
         type: "string",
@@ -535,10 +518,12 @@ registerTool({
   },
   handler: async (args, ctx): Promise<string> => {
     if (!runtimeAvailable()) return "рантайм доступен только на Android";
-    const p = String(args.path ?? "").trim();
+    const raw = String(args.path ?? "").trim();
+    if (!raw) return "ошибка: нужен путь";
     const content = String(args.content ?? "");
-    const bad = pathProblem(p);
-    if (bad) return bad;
+    const res = resolveFileToolPath(raw);
+    if (res.error) return res.error;
+    const p = res.path!;
     if (content.length > 200_000)
       return `ошибка: текст слишком большой (${encodeURIComponent(content).replace(/%[0-9A-F]{2}/g, "x").length} байт при лимите 200 000 символов)`;
     const b64 = utf8ToBase64(content);
