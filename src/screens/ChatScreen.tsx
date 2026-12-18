@@ -176,6 +176,16 @@ const RETRY_REASON = {
 export function ChatScreen({ navigation }: { navigation: any }) {
   const { state, theme, dispatch, t, newSession, newChatIfIdle, setActive, deleteSession, setDefaultModel } = useApp();
   const insets = useSafeAreaInsets();
+  // Актуальная активная сессия для фоновых колбэков стрима (без ре-рендера).
+  const activeIdRef = useRef(state.activeSessionId);
+  activeIdRef.current = state.activeSessionId;
+  const retryOwnerRef = useRef<string | null>(null);
+  const stoppedRunIdsRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const [text, setText] = useState("");
   // Стриминг — per-session: каждая сессия отвечает независимо, переключение
@@ -212,9 +222,14 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     // Идемпотентный финал: снимаем и флаги сообщений, и висящие toolState,
     // и pending у вопроса. Повторный вызов сюда уже не попадает.
     dispatch({ type: "FINISH_SESSION_RUN", sessionId: sid });
-    setRetry(null);
-    setStep(null);
-    setToolNote(null);
+    // Общий индикатор повтора/шага/заметки принадлежит своему ходу: фоновая
+    // крон-сессия не должна гасить строку активного чата.
+    if (retryOwnerRef.current === sid) {
+      retryOwnerRef.current = null;
+      setRetry(null);
+    }
+    setStep((prev) => (prev && prev.sid === sid ? null : prev));
+    if (activeIdRef.current === sid) setToolNote(null);
     return true;
   }, [dispatch]);
   const beginRun = useCallback((sid: string) => {
@@ -1097,6 +1112,8 @@ const cornerStyle = useAnimatedStyle(() => ({
   }, [attachProg]);
 
   const active = state.sessions.find((s) => s.id === state.activeSessionId) ?? null;
+  // Строка повтора принадлежит своей сессии и не висит поверх чужого чата.
+  const shownRetry = retry && retryOwnerRef.current === state.activeSessionId ? retry : null;
   const allModels = useMemo(() => {
     const seen = new Set<string>();
     return [...state.models, ...state.customModels].filter((m) => {
@@ -1299,8 +1316,8 @@ const cornerStyle = useAnimatedStyle(() => ({
   useEffect(() => {
     // force: строку повтора нельзя показать поверх читаемого текста — даже
     // если пользователь чуть отлистнул вверх, подтягиваем к последнему шагу.
-    if (retry) stickBottom(true);
-  }, [retry]);
+    if (shownRetry) stickBottom(true);
+  }, [shownRetry]);
 
   // модель ещё не выдала ни одного токена — вместо пустого пузыря показываем
   // пульс капсулы; как только пошёл текст, индикатор исчезает
@@ -1325,7 +1342,7 @@ const cornerStyle = useAnimatedStyle(() => ({
   useEffect(() => {
     const s = active;
     if (!s || !model) return;
-    if (s.titleEdited) return;
+    if (s.cron || s.titleEdited) return;
     const users = s.messages.filter((m) => m.role === "user" && m.content && !m.content.startsWith("/"));
     if (users.length < 1 || users.length > 3) return;
     const key = `${s.id}:${users.length}`;
@@ -1366,6 +1383,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         if (!isSessionRunStale(run, now, STREAM_STALE_MS)) continue;
         const sid = run.sessionId;
         stallReasonRef.current[sid] = t("stalled_error");
+        stoppedRunIdsRef.current.add(run.runId);
         stopSessionRun(sid);
         finishRun(sid, run.runId);
         const msgs = sessionsRef.current.find((s) => s.id === sid)?.messages ?? [];
@@ -1586,7 +1604,18 @@ const cornerStyle = useAnimatedStyle(() => ({
   );
 
   const sendText = useCallback(
-    async (raw: string, opts?: { sessionId?: string; resume?: boolean; resumeMsgId?: string }) => {
+    async (
+      raw: string,
+      opts?: {
+        sessionId?: string;
+        resume?: boolean;
+        resumeMsgId?: string;
+        /** Фоновая автозадача: своя сессия, без rename_session и автодокрутки. */
+        cron?: boolean;
+        /** Имя целевой сессии (для только что созданной крон-сессии в state её ещё нет). */
+        sessionTitle?: string;
+      },
+    ) => {
       const content = raw.trim();
       // resume: продолжаем ОБОРВАННЫЙ ход с того места, где он встал —
       // без нового сообщения пользователя и без перезапуска инструментов.
@@ -1594,9 +1623,27 @@ const cornerStyle = useAnimatedStyle(() => ({
       // targetSession: крон-запуски идут в СВОЮ сессию, а не в открытую
       let sid = opts?.sessionId ?? active?.id;
       if ((!content && !resume) || isStreaming(sid)) return;
+      // Чужой/фоновый запуск (крон) не трогает набор активного чата:
+      // черновик, вложения и прокрутка принадлежат только автору из активного чата.
+      const ownsComposer = !opts?.cron && (!opts?.sessionId || opts.sessionId === active?.id);
+      const composerAttachments = ownsComposer ? attachments : [];
+      // Кто именно владел набором в момент отправки: после await (slash-команда)
+      // открытый чат мог смениться, а человек — начать новый черновик.
+      const ownerActiveId = activeIdRef.current;
+      const draftAtSend = textRef.current;
+      const clearComposer = () => {
+        if (!ownsComposer) return;
+        if (activeIdRef.current !== ownerActiveId && activeIdRef.current !== sid) return;
+        setAttachments((prev) => (
+          prev === attachments ? [] : prev.filter((a) => !attachments.includes(a))
+        ));
+        setText((prev) => (prev === draftAtSend ? "" : prev));
+      };
       // /new разбираем до создания сессии: иначе при пустом состоянии
       // появлялась лишняя сессия «/new» с транскриптом самой команды.
       if (content === "/new") {
+        // Фоновый/чужой запуск не переключает открытый чат и не трогает набор.
+        if (!ownsComposer) return;
         const id = newChatIfIdle();
         setActive(id);
         setText("");
@@ -1622,9 +1669,8 @@ const cornerStyle = useAnimatedStyle(() => ({
             type: "ADD_MSG", sessionId: sid,
             msg: { id: genId(), role: "assistant", content: reply },
           });
-          setAttachments([]);
-          setText("");
-          scrollBottom();
+          clearComposer();
+          if (ownsComposer) scrollBottom();
           return;
         }
       }
@@ -1635,10 +1681,9 @@ const cornerStyle = useAnimatedStyle(() => ({
       if (resume) {
         trace("ui", `продолжение хода: сессия ${String(sid).slice(0, 8)}, модель ${model?.modelName ?? "—"}`);
       } else {
-        trace("ui", `отправка: ${content.length} симв, вложений ${attachments.length}, сессия ${String(sid).slice(0, 8)}, модель ${model?.modelName ?? "—"}`);
-        dispatch({ type: "ADD_MSG", sessionId: sid, msg: { id: userMsgId, role: "user", content, pending: true, ...(attachments.length ? { attachments: [...attachments] } : {}) } });
-        setAttachments([]);
-        setText("");
+        trace("ui", `отправка: ${content.length} симв, вложений ${composerAttachments.length}, сессия ${String(sid).slice(0, 8)}, модель ${model?.modelName ?? "—"}`);
+        dispatch({ type: "ADD_MSG", sessionId: sid, msg: { id: userMsgId, role: "user", content, pending: true, ...(composerAttachments.length ? { attachments: [...composerAttachments] } : {}) } });
+        clearComposer();
       }
 
       if (!model) {
@@ -1659,13 +1704,21 @@ const cornerStyle = useAnimatedStyle(() => ({
       }
 
       const runId = beginRun(sid);
+      // Стоп из кнопки/сторожа сразу удаляет запись реестра (finishRun), поэтому
+      // «остановлен ли этот ход» помним по runId до прихода aborted-колбэков.
+      const wasStopped = () => {
+        if (stoppedRunIdsRef.current.has(runId)) return true;
+        const r = getRun(sid);
+        return r.runId === runId && r.stop;
+      };
       // контроллер заводим сразу: подготовка вложений может идти дольше 5 с,
       // и сторож не должен принять её за осиротевший ход
       const ctrl = new AbortController();
       setSessionRunController(sid, ctrl);
       // отправил сообщение — принудительно вниз, даже если читал историю выше.
       // При продолжении обрывка НЕ дёргаем: человек остаётся там, где смотрел.
-      if (!resume) stickBottom(true);
+      // И фоновый крон в чужую сессию не должен двигать открытый чат.
+      if (!resume && ownsComposer) stickBottom(true);
 
       // Всё, что ниже, может бросить исключение (файлы вложений, подготовка
       // инструментов, сбой провайдера). Без этого блока флаг streaming
@@ -1675,8 +1728,12 @@ const cornerStyle = useAnimatedStyle(() => ({
       let wd: ReturnType<typeof setInterval> | null = null;
       let finalizePromise: Promise<void> | null = null;
       let persistOnCrash: (() => void) | null = null;
+      let runOk = false;
+      let curTitle = opts?.sessionTitle ?? active?.name;
       try {
-      const cur = state.sessions.find((s) => s.id === sid);
+      const cur =
+        state.sessions.find((s) => s.id === sid) ?? sessionsRef.current.find((s) => s.id === sid);
+      curTitle = opts?.sessionTitle ?? cur?.name ?? active?.name;
       // ВАЖНО: включаем текущее сообщение в историю — иначе модель не видит вопрос.
       // Вложения (фото/файл) превращаются в части сообщения (vision/текст).
       const buildHistoryMsg = async (m: Msg | null, extraParts: ChatPart[], overrideText?: string): Promise<ChatMessage> => {
@@ -1704,8 +1761,10 @@ const cornerStyle = useAnimatedStyle(() => ({
       };
 
       // Текущие вложения (ещё не сохранены в Msg) — строим parts.
+      // Только вложения ЭТОГО отправления: фоновая крон-сессия не должна
+      // забирать неотправленные файлы/фото активного чата.
       let attachParts: ChatPart[] = [];
-      for (const a of attachments) {
+      for (const a of composerAttachments) {
         const p = await buildAttachmentParts(a.kind === "file" ? "file" : "image", a.uri, a.name).catch(() => [] as ChatPart[]);
         attachParts.push(...p);
       }
@@ -1757,6 +1816,9 @@ const cornerStyle = useAnimatedStyle(() => ({
 
       let acc = "";
       let textAcc = "";
+      // Весь показанный текст хода (не сбрасывается на шагах/мыслях) — только
+      // для аварийного сохранения, если ход упал мимо onError/onDone.
+      let allTurnText = "";
       // ── История агента: финальный assistant сохраняем во всех ветках хода ──
       // Без него следующий запрос видит вопрос пользователя без ответа, и
       // модель повторяет уже сказанное. Пишем один раз за ход.
@@ -1787,7 +1849,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         );
         dispatch({ type: "UPDATE_SESSION", sessionId: sid, patch: { agentHistory: trimmed } });
       };
-      persistOnCrash = () => persistHistory(chatMessages, textAcc || acc, getRun(sid).stop ? STOP_MARK : ERROR_MARK);
+      persistOnCrash = () => persistHistory(chatMessages, allTurnText || textAcc || acc, wasStopped() ? STOP_MARK : ERROR_MARK);
       let thinkId: string | null = null;
       let textId: string | null = null;
       let agentTokAt = 0;
@@ -1799,6 +1861,7 @@ const cornerStyle = useAnimatedStyle(() => ({
       setSessionRunCancelPaint(sid, cancelPaint);
       // финальный ответ уже заякорен: показываем его начало и не тянем вниз
       let anchored = false;
+      let anchorTimer: ReturnType<typeof setTimeout> | null = null;
       const toolIds: string[] = [];
       let toolIdx = 0;
       const written: string[] = [];
@@ -1809,13 +1872,41 @@ const cornerStyle = useAnimatedStyle(() => ({
       const closeMsg = (id: string | null, patch: Record<string, unknown> = {}) => {
         if (id) dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: id, patch: { streaming: false, ...patch } });
       };
+      const resetAnchor = () => {
+        anchored = false;
+        if (anchorTimer) { clearTimeout(anchorTimer); anchorTimer = null; }
+      };
+      const scheduleAnchor = (id: string, ms: number) => {
+        anchored = true;
+        if (anchorTimer) clearTimeout(anchorTimer);
+        anchorTimer = setTimeout(() => {
+          anchorTimer = null;
+          // Таймер принадлежит конкретному ходу/сессии: после финала, Стопа,
+          // смены чата или размонтирования он не должен дёргать чужой список.
+          if (!mountedRef.current) return;
+          if (activeIdRef.current !== sid) { anchored = false; return; }
+          if (stoppedRunIdsRef.current.has(runId)) return;
+          const r = getRun(sid);
+          // runId === "" — ход уже штатно закрыт (финальный якорь ставится
+          // в finalize прямо перед finishRun); новый ход сменит runId и отменит.
+          if (!r.stop && (r.runId === runId || r.runId === "")) anchorFinal(id);
+        }, ms);
+      };
+      // Закрыть текущий текстовый пузырь перед новым шагом (тул/мысль):
+      // его текст остаётся в цепочке, а новый шаг снова получает право на якорь.
+      const closeTextStep = () => {
+        cancelPaint();
+        if (textId) { closeMsg(textId, { content: textAcc }); textId = null; textAcc = ""; }
+        acc = "";
+        resetAnchor();
+      };
 
       // Токены текста: создаём своё сообщение при первом токене; после тула
       // сообщение закрывается и следующий текст (итог) уходит в НОВОЕ сообщение —
       // поэтому текст агента всегда остаётся на своём месте в цепочке.
       streamStatsRef.current[sid] = { tok: 0, first: 0 };
       const onToken = (tok: string) => {
-        if (finalized || getRun(sid).stop) return;
+        if (finalized || wasStopped()) return;
         if (getRun(sid).runId !== runId) return;
         // Текст ответа начался — мысль этого шага закончилась и остаётся
         // отдельным шагом цепочки; следующая мысль (после инструмента) будет
@@ -1830,6 +1921,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         beat(sid);
         acc += tok;
         textAcc += tok;
+        allTurnText += tok;
         // как и в обычном пути: экран не чаще ~18 раз в секунду, иначе
         // каждый токен перерисовывал весь чат и интерфейс подвисал
         // Пузырь создаём синхронно на первом токене. Таймеру остаётся только
@@ -1840,18 +1932,17 @@ const cornerStyle = useAnimatedStyle(() => ({
           dispatch({ type: "ADD_MSG", sessionId: sid, msg: { id: textId, role: "assistant", content: textAcc, streaming: true } });
         }
         const paintText = () => {
-          if (finalized || getRun(sid).stop || getRun(sid).runId !== runId) return;
+          if (finalized || wasStopped() || getRun(sid).runId !== runId) return;
           if (!textId) return;
           dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: textId, patch: { content: textAcc } });
           // Итоговый ответ после инструментов: как только текста набралось на
           // пару строк — показываем его НАЧАЛО и отпускаем автоскролл.
           // Короткие «сейчас проверю» перед следующим вызовом не заякоривают.
-          if (!anchored && toolIds.length > 0 && textAcc.length > 120 && textId) {
-            anchored = true;
-            const id = textId;
-            setTimeout(() => anchorFinal(id), 120);
+          const viewActive = activeIdRef.current === sid;
+          if (viewActive && !anchored && toolIds.length > 0 && textAcc.length > 120 && textId) {
+            scheduleAnchor(textId, 120);
           }
-          if (!anchored) scrollBottom();
+          if (viewActive && !anchored) scrollBottom();
         };
         const nowTok = Date.now();
         // 30 кадров/с: текст теперь рисуется без разбора markdown, поэтому
@@ -1862,7 +1953,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         } else if (!agentTokTimer) {
           agentTokTimer = setTimeout(() => {
             agentTokTimer = null;
-            if (finalized || getRun(sid).stop || getRun(sid).runId !== runId) return;
+            if (finalized || wasStopped() || getRun(sid).runId !== runId) return;
             agentTokAt = Date.now();
             paintText();
           }, 33);
@@ -1894,8 +1985,14 @@ const cornerStyle = useAnimatedStyle(() => ({
       // Bubble рисует «Думаю» внутри финального ответа, а мысль после
       // инструмента оказывается не отдельным шагом цепочки.
       const onThinking = (thinking: string) => {
-        if (getRun(sid).stop) return;
+        if (wasStopped()) return;
         beat(sid);
+        // Текст уже шёл, а мысль пришла снова — начался следующий шаг
+        // автодокрутки (после инструментов). Закрываем пузырь: иначе финал
+        // перезапишет прежний текст, а новая думалка окажется под ответом.
+        // В plain-ветке (без тулов) мысль может прийти посреди одного ответа
+        // или в том же чанке — там не рвём текст, иначе префикс задвоится.
+        if (textId && toolIds.length > 0 && thinking.trim()) closeTextStep();
         if (!thinkId) {
           thinkId = genId();
           dispatch({ type: "ADD_MSG", sessionId: sid, msg: { id: thinkId, role: "assistant", content: "", thinking, streaming: true } });
@@ -1906,12 +2003,12 @@ const cornerStyle = useAnimatedStyle(() => ({
       // Тул начат: закрываем текущий текст (он остаётся в цепочке на своём месте),
       // думалка гаснет (анимации — только у активного шага), создаём карточку тула с пульсацией.
       const onToolCall = (call: AgentToolCall) => {
-        if (getRun(sid).stop) return;
+        if (wasStopped()) return;
         beat(sid);
         usedTools.add(call.name);
         {
           const key = TOOL_STEP[call.name];
-          if (key) setStep({ sid, label: t(key as Parameters<typeof t>[0]) });
+          if (key && activeIdRef.current === sid) setStep({ sid, label: t(key as Parameters<typeof t>[0]) });
         }
         setSessionRunToolBusy(sid, true);
         let label = "выполняю " + call.name;
@@ -1922,9 +2019,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         if (thinkId) { closeMsg(thinkId); thinkId = null; } // думалка закрыта — следующая будет НОВЫМ блоком (t6)
         // Текст, закрытый перед tool-вызовом, уже показан отдельным пузырём —
         // сбрасываем накопление, иначе он дублируется в финальном ответе.
-        cancelPaint();
-        if (textId) { closeMsg(textId, { content: textAcc }); textId = null; textAcc = ""; }
-        acc = "";
+        closeTextStep();
         const tid = genId();
         toolIds.push(tid);
         dispatch({
@@ -1945,7 +2040,7 @@ const cornerStyle = useAnimatedStyle(() => ({
       const onToolResult = (_call: AgentToolCall, ok: boolean, result: string, brokenCall?: boolean) => {
         beat(sid);
         setSessionRunToolBusy(sid, false);
-        if (getRun(sid).stop) return;
+        if (wasStopped()) return;
         const tid = toolIds[toolIdx++];
         if (!tid) return;
         if (brokenCall) {
@@ -1967,7 +2062,8 @@ const cornerStyle = useAnimatedStyle(() => ({
         cancelPaint();
         // Ход дошёл до конца — сообщение больше не «в полёте».
         dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: opts?.resumeMsgId ?? userMsgId, patch: { pending: false } });
-        if (getRun(sid).stop && !clean) {
+        if (wasStopped()) resetAnchor();
+        if (wasStopped() && !clean) {
           // Отмена пользователем: раньше думалка и пузырь оставались в состоянии
           // стриминга навсегда — «Думаю» крутилось и кнопки не возвращались.
           if (thinkId) { closeMsg(thinkId); thinkId = null; }
@@ -1984,17 +2080,18 @@ const cornerStyle = useAnimatedStyle(() => ({
               patch: { toolState: "done", toolOutput: "(остановлено)" },
             });
           }
-          persistHistory(chatMessages, textAcc || acc, STOP_MARK);
+          persistHistory(chatMessages, allTurnText || textAcc || acc, STOP_MARK);
           finishRun(sid, runId);
           return;
         }
-        let finalText = clean || acc || (getRun(sid).stop ? "" : "(пусто)");
+        let finalText = clean || acc || (wasStopped() ? "" : "(пусто)");
         if (toolIds.length === 0) {
           const blocks = parseFileBlocks(finalText || acc);
           for (const b of blocks) {
             try {
               await writeAgentFile(b.path, b.content);
             } catch (e: any) {
+              runOk = false;
               closeMsg(thinkId);
               if (textId) {
                 dispatch({
@@ -2032,22 +2129,25 @@ const cornerStyle = useAnimatedStyle(() => ({
         thinkId = null;
         if (textId) {
           const fid = textId;
+          // После инструментов текст мог прийти несколькими шагами автодокрутки
+          // без новой мысли: отдаём пузырю весь накопленный текст, а не только
+          // последний finalText (иначе прежние строки молча пропадают).
+          const bubbleText = toolIds.length > 0 ? textAcc || finalText || acc : finalText || textAcc || acc;
           dispatch({
             type: "UPDATE_MSG", sessionId: sid, msgId: fid,
-            patch: { content: finalText || textAcc || "", streaming: false },
+            patch: { content: bubbleText, streaming: false },
           });
           textId = null;
           // короткий финальный ответ (не успел заякориться в стриме):
           // показываем его начало, а не хвост
-          if (!anchored && toolIds.length > 0) {
-            anchored = true;
-            setTimeout(() => anchorFinal(fid), 140);
+          if (!anchored && toolIds.length > 0 && activeIdRef.current === sid && !wasStopped()) {
+            scheduleAnchor(fid, 140);
           }
         }
         // Работа закончена: если человек свернул приложение — приходит системное
         // уведомление. В открытом приложении функция сама ничего не шлёт.
         void notifyTurnDone({
-          sessionName: active?.name,
+          sessionName: curTitle,
           text: finalText || acc,
           durationMs: Date.now() - (turnT0Ref.current[sid] ?? Date.now()),
           lang: state.lang,
@@ -2058,8 +2158,9 @@ const cornerStyle = useAnimatedStyle(() => ({
         if (finalized) return;
         finalized = true;
         cancelPaint();
-        if (getRun(sid).stop) {
-          persistHistory(chatMessages, textAcc || acc, STOP_MARK);
+        resetAnchor();
+        if (wasStopped()) {
+          persistHistory(chatMessages, allTurnText || textAcc || acc, STOP_MARK);
           finishRun(sid, runId);
           return;
         } // abort по Стоп — не показываем ошибку
@@ -2097,7 +2198,7 @@ const cornerStyle = useAnimatedStyle(() => ({
         showError(err);
         // Сбой — тоже событие: в фоне человек иначе узнает о нём, только
         // открыв приложение. В открытом приложении баннер уже показан.
-        void notifyTurnFailed({ sessionName: active?.name, reason: err, lang: state.lang });
+        void notifyTurnFailed({ sessionName: curTitle, reason: err, lang: state.lang });
         finishRun(sid, runId);
       };
 
@@ -2108,7 +2209,12 @@ const cornerStyle = useAnimatedStyle(() => ({
       const gatedDefs = await getToolDefsGated();
       // Если тулсеты почему-то не отдали ни одного инструмента — не остаёмся
       // без рук (модель сразу начнёт присылать код текстом), берём все.
-      const toolDefs = gatedDefs.length ? gatedDefs : getToolDefs();
+      const baseDefs = gatedDefs.length ? gatedDefs : getToolDefs();
+      // Крон идёт в СВОЮ сессию, а rename_session умеет менять только активную:
+      // в фоне не даём ему переименовать чужой открытый чат (баг Т3).
+      const toolDefs = opts?.cron
+        ? baseDefs.filter((t) => (t.function as { name?: string })?.name !== "rename_session")
+        : baseDefs;
       // Диагностика: по этой строке видно, дали ли модели инструменты вообще
       // и почему выбрана ветка. Раньше лог писал только «рантайм: false», без
       // причины (не Android / модуль AsoRuntime не загружен / пустой реестр).
@@ -2122,6 +2228,18 @@ const cornerStyle = useAnimatedStyle(() => ({
             : `рантайм недоступен: платформа ${Platform.OS}, не Android`
           : `пустой список инструментов: gated ${gatedDefs.length}, всего ${getToolDefs().length}`;
       const branchName = branchAgent ? "agent" : "plain";
+      // Повтор/шаг — общий индикатор только для сессии, которая сейчас на экране.
+      // Фоновая крон-сессия не должна рисовать свой повтор в открытом чате.
+      const onRunRetry = (info: RetryInfo) => {
+        if (activeIdRef.current !== sid) return;
+        retryOwnerRef.current = sid;
+        setRetry(info);
+      };
+      const onRunRetryEnd = () => {
+        if (retryOwnerRef.current !== sid) return;
+        retryOwnerRef.current = null;
+        setRetry(null);
+      };
       console.log(
         `[chat] ход: ${model.modelName} | инструментов: ${toolDefs.length} | рантайм: ${rtOk} | ветка: ${branchName} (${branchReason}) | max_tokens: авто | окно: ${prefs.ctxWindow}`,
       );
@@ -2136,21 +2254,24 @@ const cornerStyle = useAnimatedStyle(() => ({
             onThinking,
             onToolCall,
             onToolResult,
-            onRetry: setRetry,
-            onRetryEnd: () => setRetry(null),
-            onStep: (label) => setStep({ sid, label }),
+            onRetry: onRunRetry,
+            onRetryEnd: onRunRetryEnd,
+            onStep: (label) => { if (activeIdRef.current === sid) setStep({ sid, label }); },
             onDone: (finalText, messages) => {
+              runOk = !wasStopped();
               // Сначала история: финальный ответ (или частичный с пометкой при
               // Стопе) обязан попасть в agentHistory до следующего хода.
-              if (getRun(sid).stop) {
+              if (wasStopped()) {
                 const base = Array.isArray(messages) && messages.length > 0 ? (messages as ChatMessage[]) : chatMessages;
-                persistHistory(base, textAcc || acc || finalText, STOP_MARK);
+                // В messages уже лежат ответы прошлых шагов; не подставляем сюда
+                // finalText (lastText), иначе прежний короткий ответ задвоится.
+                persistHistory(base, textAcc || acc, STOP_MARK);
               } else if (Array.isArray(messages) && messages.length > 0) {
                 persistHistory(messages as ChatMessage[], finalText || "");
               } else {
                 persistHistory(chatMessages, finalText || "");
               }
-              finalizePromise = finalize(finalText).catch((e) => traceErr("финал хода", e));
+              finalizePromise = finalize(finalText).catch((e) => { runOk = false; traceErr("финал хода", e); });
               // ── Сохраняем полную tool-историю хода (как Hermes messages[]):
               // assistant с tool_calls + tool-результаты. При следующем сообщении
               // она пойдёт модели целиком — агент ПОМНИТ выполненные команды.
@@ -2160,7 +2281,7 @@ const cornerStyle = useAnimatedStyle(() => ({
               // агентский цикл запросов к той же модели. На бесплатных тарифах
               // он и выбивал 429. Выключен по умолчанию.
               const SELF_REVIEW_ENABLED = false;
-              if (SELF_REVIEW_ENABLED && !getRun(sid).stop && usedTools.size >= 2 && !hadToolError) {
+              if (SELF_REVIEW_ENABLED && !wasStopped() && usedTools.size >= 2 && !hadToolError) {
                 void runSelfReview(model, {
                   toolCalls: usedTools.size,
                   toolNames: [...usedTools],
@@ -2172,44 +2293,59 @@ const cornerStyle = useAnimatedStyle(() => ({
             onError,
           },
           ctrl.signal,
-          { cwd: ASO_ROOT, sessionTitle: cur?.name, sessionId: sid, contextWindow: prefs.ctxWindow, reasoning: prefs.reasoning, onToolProgress: (msg) => { beat(sid); if (!getRun(sid).stop) setToolNote(msg); } },
+          {
+            cwd: ASO_ROOT,
+            sessionTitle: curTitle,
+            sessionId: sid,
+            contextWindow: prefs.ctxWindow,
+            reasoning: prefs.reasoning,
+            ...(opts?.cron ? { autoContinue: false, blockedTools: ["rename_session"] } : {}),
+            onToolProgress: (msg) => { beat(sid); if (activeIdRef.current === sid && !wasStopped()) setToolNote(msg); },
+          },
         );
       } else {
         console.warn("[chat] ход БЕЗ инструментов — модель может прислать код текстом вместо файла");
         await streamChat(model, chatMessages, {
           onToken,
           onThinking,
-          onRetry: setRetry,
-          onRetryEnd: () => setRetry(null),
-          onStep: (label) => setStep({ sid, label }),
+          onRetry: onRunRetry,
+          onRetryEnd: onRunRetryEnd,
+          onStep: (label) => { if (activeIdRef.current === sid) setStep({ sid, label }); },
           onDone: (clean) => {
-            if (getRun(sid).stop) persistHistory(chatMessages, textAcc || acc || clean, STOP_MARK);
+            runOk = !wasStopped();
+            if (wasStopped()) persistHistory(chatMessages, textAcc || acc || clean, STOP_MARK);
             else persistHistory(chatMessages, clean || acc || "");
-            finalizePromise = finalize(clean || acc).catch((e) => traceErr("финал хода", e));
+            finalizePromise = finalize(clean || acc).catch((e) => { runOk = false; traceErr("финал хода", e); });
           },
           onError,
         }, ctrl.signal, { contextWindow: prefs.ctxWindow, reasoning: prefs.reasoning, sessionId: sid });
       }
       } catch (e: any) {
+        runOk = false;
         // Ход упал мимо onError — показываем причину и оставляем сообщение с
         // кнопкой повтора, а не тишину.
         const stall = stallReasonRef.current[sid];
         delete stallReasonRef.current[sid];
         if (!stall) console.warn("[chat] ход упал мимо onError:", e?.message ?? e);
-        traceErr("ход агента", e, { стоп: getRun(sid).stop, сторож: stall ?? null });
+        traceErr("ход агента", e, { стоп: wasStopped(), сторож: stall ?? null });
         persistOnCrash?.();
-        if (!getRun(sid).stop) void notifyTurnFailed({ sessionName: active?.name, reason: stall || String(e?.message ?? e), lang: state.lang });
+        if (!wasStopped()) void notifyTurnFailed({ sessionName: curTitle, reason: stall || String(e?.message ?? e), lang: state.lang });
         dispatch({ type: "UPDATE_MSG", sessionId: sid, msgId: opts?.resumeMsgId ?? userMsgId, patch: { failed: true, pending: false } });
-        if (!getRun(sid).stop) showError(stall || String(e?.message ?? e));
+        if (!wasStopped()) showError(stall || String(e?.message ?? e));
       } finally {
         if (wd) clearInterval(wd);
         if (finalizePromise) await finalizePromise;
         setSessionRunToolBusy(sid, false);
         setSessionRunController(sid, null);
+        if (wasStopped()) runOk = false;
         finishRun(sid, runId);
+        // Даём якорным таймерам (120/140 мс) увидеть отметку «остановлен»,
+        // затем чистим, чтобы множество не росло за сессию.
+        setTimeout(() => { stoppedRunIdsRef.current.delete(runId); }, 1500);
         const spent = Date.now() - (turnT0Ref.current[sid] ?? Date.now());
         trace("turn", `ход закрыт: ${model.modelName} за ${Math.round(spent / 100) / 10} с, токенов стрима ${streamStatsRef.current[sid]?.tok ?? 0}`);
       }
+      return runOk;
     },
     [active, dispatch, model, setActive, scrollBottom, attachments, runSlashCommand, prefs.ctxWindow, prefs.reasoning, newChatIfIdle],
   );
@@ -2238,21 +2374,26 @@ const cornerStyle = useAnimatedStyle(() => ({
           const d = new Date();
           const p2 = (n: number) => String(n).padStart(2, "0");
           const stamp = `${p2(d.getDate())}.${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+          const cronTitle = `Крон · ${job.name} · ${stamp}`;
           dispatch({
             type: "ADD_SESSION",
             session: {
               id: cronId,
-              name: `Крон · ${job.name} · ${stamp}`,
+              name: cronTitle,
               messages: [],
-              modelId: null,
+              modelId: model.modelName,
               createdAt: Date.now(),
               updatedAt: Date.now(),
               cron: true,
+              // Имя крона задано явно — автонейм при открытии не должен его затирать.
+              titleEdited: true,
             },
             activate: false,
           });
-          void sendText(prompt, { sessionId: cronId }).then(() => {
-            void setJobResult(job.id, "выполнена").catch(() => {});
+          // Явно передаём имя (в state новой сессии ещё нет) и признак крона:
+          // иначе rename_session уводил имя в активный чат пользователя.
+          void sendText(prompt, { sessionId: cronId, cron: true, sessionTitle: cronTitle }).then((ok) => {
+            void setJobResult(job.id, ok ? "выполнена" : "ошибка").catch(() => {});
           });
         }
       } catch {
@@ -2921,7 +3062,7 @@ const cornerStyle = useAnimatedStyle(() => ({
             paddingTop: insets.top + 96,
             // капсула ввода плавает поверх списка: оставляем ровно её высоту,
             // чтобы последнее сообщение можно было доскроллить над капсулой
-            paddingBottom: compPadBottom + 112 + (retry ? 52 : 0),
+            paddingBottom: compPadBottom + 112 + (shownRetry ? 52 : 0),
           }}
           onLayout={(e) => {
             listH.current = e.nativeEvent.layout.height;
@@ -3138,13 +3279,13 @@ const cornerStyle = useAnimatedStyle(() => ({
             }}
           >
           <RetryBar
-            info={retry}
+            info={shownRetry}
             capH={capH}
             danger={theme.danger}
             fontMedium={fonts.sansMedium}
             fontMono={fonts.mono}
-            nOfM={retry ? t("retry_n_of_m", { n: retry.attempt, m: retry.max }) : ""}
-            reasonLabel={retry ? t(RETRY_REASON[retry.reason]) : ""}
+            nOfM={shownRetry ? t("retry_n_of_m", { n: shownRetry.attempt, m: shownRetry.max }) : ""}
+            reasonLabel={shownRetry ? t(RETRY_REASON[shownRetry.reason]) : ""}
             secUnit={t("retry_seconds")}
             dec={state.lang === "ru" ? "," : "."}
           />
@@ -3236,6 +3377,8 @@ const cornerStyle = useAnimatedStyle(() => ({
                   // 1) останавливаем транспорт, 2) сразу возвращаем капсулу в
                   // обычное состояние, 3) закрываем «печатающие» пузыри: текст,
                   // который модель успела выдать, остаётся в чате.
+                  const stoppedRun = getRun(s);
+                  if (stoppedRun.runId) stoppedRunIdsRef.current.add(stoppedRun.runId);
                   stopSessionRun(s);
                   finishRun(s);
                   cancelTurn();

@@ -220,6 +220,32 @@ function resolveAlias(
   return null;
 }
 
+/** Возможные канонические имена вызова: сырое, разрешённый алиас и все
+ * цели алиаса (без аргументов). Нужен для запретов вроде blockedTools, чтобы
+ * `write`/`create_file` не обходили блок `write_file`. */
+export function toolNameCandidates(name: string, args?: Record<string, unknown>): string[] {
+  const n = String(name ?? "").toLowerCase();
+  const out = new Set<string>([n]);
+  if (args && typeof args === "object" && !Array.isArray(args)) {
+    const r = resolveAlias(n, args);
+    if (r) out.add(r.name.toLowerCase());
+    return [...out];
+  }
+  const staticTargets: Record<string, string[]> = {
+    bash: ["run_command"], shell: ["run_command"], sh: ["run_command"],
+    exec: ["run_command"], terminal: ["run_command"], run_terminal_cmd: ["run_command"],
+    glob: ["list_files", "run_command"], find: ["list_files", "run_command"],
+    ls: ["list_files"], list_dir: ["list_files"],
+    grep: ["run_command"], search_in_files: ["run_command"], rg: ["run_command"],
+    read: ["read_file"], cat: ["read_file"], view: ["read_file"], read_file_part: ["read_file"],
+    write: ["write_file"], create_file: ["write_file"], save_file: ["write_file"],
+    edit: ["write_file", "run_command"], patch: ["write_file", "run_command"],
+    str_replace: ["write_file", "run_command"], apply_patch: ["write_file", "run_command"],
+  };
+  for (const t of staticTargets[n] ?? []) out.add(t);
+  return [...out];
+}
+
 export async function executeTool(
   name: string,
   args: Record<string, unknown>,

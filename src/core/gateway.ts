@@ -10,7 +10,7 @@ import { decrypt } from "./crypto";
 import { apiModelName, cacheKeyFor, normalizeChatUrl, resolveModelId } from "./url";
 import { Platform } from "react-native";
 import { config } from "./env";
-import { executeTool, isKnownTool, toolNames } from "./tools";
+import { executeTool, isKnownTool, toolNameCandidates, toolNames } from "./tools";
 import { sanitizeToolHistory } from "./history";
 import { classifyError, retryWaitMs } from "./errors";
 import { shrinkMessages } from "./shrink";
@@ -770,6 +770,10 @@ export interface AgentRunOptions {
   sessionId?: string;
   /** Окно контекста из ползунка «Контекст» (8K…200K). */
   contextWindow?: number;
+  /** Автодокрутка короткого ответа после инструментов (по умолчанию вкл.). */
+  autoContinue?: boolean;
+  /** Инструменты, запрещённые к исполнению в этом ходе (в т.ч. если модель их всё же вернула). */
+  blockedTools?: string[];
   /** Уровень рассуждения из окна модели: 0 — выкл, 1..3. */
   reasoning?: 0 | 1 | 2 | 3;
   /** Потолок ответа из настроек (по умолчанию — авто по лимиту провайдера). */
@@ -1049,6 +1053,11 @@ async function streamAgentChatInner(
     if (signal.aborted) ctrl.abort();
     else signal.addEventListener("abort", () => ctrl.abort(), { once: true });
   }
+  const blockedTools = new Set((options?.blockedTools ?? []).map((n) => String(n).toLowerCase()));
+  // Проверяем и сырое имя, и алиасы (write/create_file → write_file и т.п.),
+  // иначе блок канонического тула обходится синонимом.
+  const toolAllowed = (name: string, args?: Record<string, unknown>) =>
+    !toolNameCandidates(name, args).some((n) => blockedTools.has(n));
 
   // пары assistant.tool_calls ↔ tool должны быть целыми, иначе провайдер
   // отвечает 400 «role 'tool' must be a response to a preceding message…»
@@ -1454,14 +1463,31 @@ async function streamAgentChatInner(
       // запросы в TPM и ровно то «дёрганье», которого не должно быть).
       const looksDone =
         /готово|создан|создал|сделал|сделано|записан|записал|сохран|done|created|written|finished|complete/i.test(short);
-      if (toolsUsedInTurn > 0 && continuedAfterTool < 2 && short.length < 400 && !looksDone) {
+      // Крон не продолжаем на короткий непустой ответ (иначе модель уходит
+      // дожимать промежуточную преамбулу). Но пустой ответ после инструмента —
+      // это не финал: без одного запроса возьмём устаревший lastText прошлого
+      // шага. Для него просим только финальную строку, без «продолжай задачу».
+      const cronEmptyFinal =
+        options?.autoContinue === false &&
+        !short &&
+        toolsUsedInTurn > 0 &&
+        continuedAfterTool < 1;
+      if (
+        ((options?.autoContinue !== false &&
+          toolsUsedInTurn > 0 &&
+          continuedAfterTool < 2 &&
+          short.length < 400 &&
+          !looksDone) ||
+          cronEmptyFinal)
+      ) {
         continuedAfterTool++;
         messages.push({ role: "assistant", content: short });
         messages.push({
           role: "user",
-          content:
-            "[System: Продолжи задачу по факту вывода инструмента. Если работа не завершена — выполни следующий шаг. " +
-            "Если всё готово — дай итоговый ответ (что сделано и результат). Не повторяй уже сказанное.]",
+          content: cronEmptyFinal
+            ? "[System: Дай итоговый ответ по задаче одной короткой строкой. Не повторяй промежуточные рассуждения.]"
+            : "[System: Продолжи задачу по факту вывода инструмента. Если работа не завершена — выполни следующий шаг. " +
+              "Если всё готово — дай итоговый ответ (что сделано и результат). Не повторяй уже сказанное.]",
         });
         continue;
       }
@@ -1520,12 +1546,15 @@ async function streamAgentChatInner(
     // порядке вызовов; битые аргументы и упавший инструмент возвращаются модели
     // результатом tool, без отдельного user-сообщения и лишнего круга.
     const stepResults = await runToolStep(r.calls, {
-      known: (n) => isKnownTool(String(n)),
+      known: (n) => toolAllowed(String(n)) && isKnownTool(String(n)),
       onCall: (c) => callbacks.onToolCall?.(c as any),
       // карточка инструмента обновляется сразу, как только он отработал —
       // не ждём самый медленный вызов шага
       onResult: (r) => callbacks.onToolResult?.(r.call as any, r.ok, r.result, r.broken),
       execute: async (name, args) => {
+        if (!toolAllowed(name, args)) {
+          return { ok: false, result: `Инструмент ${name} недоступен в этом ходе.` };
+        }
         const t0 = Date.now();
         const out = await executeTool(name, args, toolCtx);
         // Каждый вызов — отдельная строка в журнале: по ним видно, сколько
@@ -1539,12 +1568,14 @@ async function streamAgentChatInner(
     // Инструмент вызван — принуждение снимаем: дальше модель свободна.
     forceTool = false;
     for (const it of stepResults) {
-      toolsUsedInTurn++;
+      // rename_session — служебный тул (имя чата), а не прогресс задачи:
+      // после «Связь» с rename_session ход не должен считаться незавершённым.
+      if (toolAllowed(String(it.call.name)) && !/^rename_session$/i.test(String(it.call.name))) toolsUsedInTurn++;
       if (it.ok && /^(write_file|edit_file|apply_patch|multi_edit|notebook_edit)$/i.test(String(it.call.name))) {
         wroteFile = true;
       }
       const content = it.broken
-        ? `${it.result}\n\n[Исправь вызов: имя инструмента строго из списка (${toolNames().join(", ")}), ` +
+        ? `${it.result}\n\n[Исправь вызов: имя инструмента строго из списка (${toolNames().filter((n) => toolAllowed(n)).join(", ")}), ` +
           `аргументы — валидный JSON-объект. Если инструмент не подходит — ответь словами, без вызова.]`
         : it.result;
       messages.push({ role: "tool", tool_call_id: it.call.id, name: it.call.name, content });
