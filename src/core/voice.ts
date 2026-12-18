@@ -38,7 +38,16 @@ export async function loadVoiceConfig(): Promise<VoiceConfig> {
     const base = { ...DEFAULT_VOICE_CONFIG };
     if (raw) {
       try {
-        Object.assign(base, JSON.parse(raw));
+        const parsed = JSON.parse(raw);
+        Object.assign(base, parsed);
+        // Переключателя языка в UI больше нет: старые en-US из aso_voice_config
+        // не должны молча оставлять TTS/STT английскими — возвращаем ru-RU.
+        const hadOtherLang = !!parsed && (parsed.sttLang !== "ru-RU" || parsed.ttsLang !== "ru-RU");
+        base.sttLang = "ru-RU";
+        base.ttsLang = "ru-RU";
+        if (hadOtherLang) {
+          try { await AsyncStorage.setItem(KEY, JSON.stringify(base)); } catch {}
+        }
       } catch {}
     }
     return base;
