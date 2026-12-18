@@ -28,7 +28,7 @@ import { TextField, PrimaryButton } from "../components/ui";
 import { requestSync, pollSync, fetchProfile } from "../core/sync";
 import { saveAgentConfig } from "../core/agentConfig";
 import { saveVoiceConfig, loadVoiceConfig, VoiceConfig } from "../core/voice";
-import { listTtsVoices, speakText, ttsAvailable, TtsVoice } from "../core/tts";
+import { listTtsVoices, logAvailableVoices, speakText, ttsAvailable, TtsVoice } from "../core/tts";
 import { DEFAULT_SECURITY_CONFIG, loadSecurity, saveSecurity, SecurityConfig } from "../core/security";
 import { exportBackupToFile, importBackupFromFile, wipeAllData } from "../core/backup";
 import * as Clipboard from "expo-clipboard";
@@ -200,6 +200,12 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   }, []);
 
   useEffect(() => { void refreshVoice(); }, [refreshVoice]);
+
+  // Диагностика: при открытии отдела «Голос» вывести полный сырой список
+  // getAvailableVoicesAsync(), до фильтра по языку.
+  useEffect(() => {
+    if (dept === "voice") void logAvailableVoices();
+  }, [dept]);
 
   const patchVoice = useCallback(async (patch: Partial<VoiceConfig>) => {
     const next = await saveVoiceConfig(patch);

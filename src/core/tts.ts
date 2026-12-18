@@ -10,6 +10,9 @@
  * Никаких падений из-за отсутствующего модуля.
  */
 import { loadVoiceConfig, VoiceConfig } from "./voice";
+import { speakableText } from "./speechText";
+
+export { speakableText };
 
 let Speech: any = null;
 try {
@@ -25,31 +28,6 @@ export function ttsAvailable(): boolean {
   } catch {
     return false;
   }
-}
-
-/** Markdown → плоский текст для рта: без решёток, звёздочек, ссылок и кода. */
-export function speakableText(raw: string): string {
-  let s = String(raw || "");
-  s = s.replace(/```[\s\S]*?```/g, " … код пропущен … ");
-  s = s.replace(/`([^`]+)`/g, "$1");
-  s = s.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
-  s = s.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
-  s = s.replace(/^#{1,6}\s*/gm, "");
-  s = s.replace(/^\s*[-*+]\s+/gm, "");
-  s = s.replace(/^\s*\d+\.\s+/gm, "");
-  s = s.replace(/^\s*>\s?/gm, "");
-  s = s.replace(/(\*\*|__)(.*?)\1/g, "$2");
-  s = s.replace(/(\*|_)(.*?)\1/g, "$2");
-  s = s.replace(/~~(.*?)~~/g, "$1");
-  s = s.replace(/https?:\/\/\S+/g, "");
-  s = s.replace(/^\s*\|.*\|\s*$/gm, "");
-  s = s.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
-  if (s.length > 3000) {
-    const cut = s.slice(0, 3000);
-    const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
-    s = (end > 1500 ? cut.slice(0, end + 1) : cut) + " …";
-  }
-  return s;
 }
 
 /** Озвучить текст. Озвучка всегда по явному действию: меню/кнопка/тест. */
@@ -82,6 +60,20 @@ export interface TtsVoice {
   name: string;
   language: string;
   quality?: string;
+}
+
+/** Вывести полный список голосов устройства в лог (для диагностики). */
+export async function logAvailableVoices(): Promise<void> {
+  if (!ttsAvailable() || typeof Speech.getAvailableVoicesAsync !== "function") {
+    console.log("[tts] getAvailableVoicesAsync: модуль недоступен");
+    return;
+  }
+  try {
+    const all = await Speech.getAvailableVoicesAsync();
+    console.log("[tts] getAvailableVoicesAsync:", JSON.stringify(all ?? []));
+  } catch (e) {
+    console.log("[tts] getAvailableVoicesAsync error:", String(e));
+  }
 }
 
 /** Голоса устройства. Фильтр по языку: ru / en. */
