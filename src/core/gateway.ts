@@ -44,6 +44,7 @@ import { wake, wakeKey } from "./keepAlive";
 import { addTurn, readUsage, resetTurn, turnLine, usageLine } from "./usageRead";
 import { costOf } from "./pricing";
 import { bodyStats, trace, traceErr } from "./trace";
+import { logRawCodePoints } from "./rawDiag";
 import type { Tokens } from "./usageRead";
 
 /** Потолки токенов в минуту, которые провайдер назвал в ошибке (на модель). */
@@ -653,6 +654,9 @@ async function streamChatInner(
         }
       } catch {}
     }
+    // Диагностика сырого ответа до извлечения текста из размышлений.
+    logRawCodePoints(full, "plain.content");
+    logRawCodePoints(thinking, "plain.reasoning");
     if (!resText) {
       if (!full && thinking) {
         resText = extractFromThinking(thinking);
@@ -2039,6 +2043,8 @@ async function agentRequest(
 
   if (gem) {
     const r = await readGeminiStream(resp, {});
+    logRawCodePoints(r.text, "gemini.content");
+    logRawCodePoints(r.reasoning, "gemini.reasoning");
     return {
       text: r.text,
       reasoning: r.reasoning,
@@ -2052,6 +2058,8 @@ async function agentRequest(
 
   if (anth) {
     const r = await readAnthropicStream(resp, {});
+    logRawCodePoints(r.text, "anthropic.content");
+    logRawCodePoints(r.reasoning, "anthropic.reasoning");
     return {
       text: r.text,
       reasoning: r.reasoning,
@@ -2182,6 +2190,10 @@ async function agentRequest(
     finishReason === "stop" ||
     finishReason === "tool_calls" ||
     (sawDone && finishReason !== "length");
+
+  // ── Диагностика сырого ответа: кодовые точки вокруг «пм» и «эВ» ──
+  logRawCodePoints(full, "openai.content");
+  logRawCodePoints(reasoning, "openai.reasoning");
 
   // ── DSML (Qwen3): вызовы могут прийти разметкой в content, а не delta.tool_calls ──
   // Если структурированных вызовов нет — берём из DSML. Разметку из текста
