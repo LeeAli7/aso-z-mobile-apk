@@ -12,9 +12,10 @@ export function confirmDangerous(
   message: string,
   onConfirm: () => void | Promise<void>,
   confirmLabel = "Удалить",
+  cancelLabel = "Отмена",
 ): void {
   Alert.alert(title, message, [
-    { text: "Отмена", style: "cancel" },
+    { text: cancelLabel, style: "cancel" },
     { text: confirmLabel, style: "destructive", onPress: () => void onConfirm() },
   ]);
 }

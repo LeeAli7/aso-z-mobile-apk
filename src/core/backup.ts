@@ -15,6 +15,8 @@ import { Directory, File, Paths } from "expo-file-system";
 import { StorageAccessFramework } from "expo-file-system/legacy";
 import * as DocumentPicker from "expo-document-picker";
 import { Platform, Share } from "react-native";
+import { replaceMcpServers, wipeMcpStorage } from "./connectors";
+import { suspendMcp } from "./mcp";
 
 const KEYS_SESSIONS = "aso_sessions";
 const KEYS_ACTIVE = "aso_active";
@@ -40,6 +42,15 @@ const SECURITY_KEY = "aso_security_config";
 
 const EXPORT_NAME = "aso-z-backup.json";
 const EXPORT_MIME = "application/json";
+
+/** Операции резервного копирования меняют один и тот же набор ключей:
+ *  импорт и полная очистка не должны перемешивать данные между собой. */
+let backupTail: Promise<void> = Promise.resolve();
+function withBackupLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = backupTail.then(fn, fn);
+  backupTail = run.then(() => undefined, () => undefined);
+  return run;
+}
 
 export interface BackupData {
   app: "aso-z";
@@ -209,7 +220,12 @@ export async function exportBackupToFile(): Promise<{ ok: boolean; message: stri
 }
 
 /** Импорт: выбираем JSON-файл, применяем все данные (с перезаписью). */
-export async function importBackupFromFile(): Promise<{ ok: boolean; message: string }> {
+export function importBackupFromFile(): Promise<{ ok: boolean; message: string }> {
+  return withBackupLock(importBackupFromFileLocked);
+}
+
+async function importBackupFromFileLocked(): Promise<{ ok: boolean; message: string }> {
+  let releaseMcp: (() => void) | null = null;
   try {
     const res = await DocumentPicker.getDocumentAsync({
       type: ["application/json", "text/json", "application/octet-stream"],
@@ -225,6 +241,10 @@ export async function importBackupFromFile(): Promise<{ ok: boolean; message: st
     if (data.app !== "aso-z") {
       return { ok: false, message: "Это не файл резервной копии Aso-z" };
     }
+
+    // На время записи импорта MCP-вызовы не стартуют и старые сессии
+    // инвалидированы; security и список серверов меняются как один срез.
+    releaseMcp = suspendMcp();
 
     // сессии и активная
     if (Array.isArray(data.sessions)) {
@@ -272,12 +292,14 @@ export async function importBackupFromFile(): Promise<{ ok: boolean; message: st
     if (data.toolsets) await AsyncStorage.setItem(TOOLSETS_KEY, JSON.stringify(data.toolsets));
     if (data.voice) await AsyncStorage.setItem(VOICE_KEY, JSON.stringify(data.voice));
     if (data.kanban) await AsyncStorage.setItem(KANBAN_KEY, JSON.stringify(data.kanban));
-    if (data.mcp) await AsyncStorage.setItem(MCP_KEY, JSON.stringify(data.mcp));
     if (data.webhooks) await AsyncStorage.setItem(WEBHOOK_KEY, JSON.stringify(data.webhooks));
     if (data.usage) await AsyncStorage.setItem(USAGE_KEY, JSON.stringify(data.usage));
     if (data.curatorPinned) await AsyncStorage.setItem(CURATOR_PINNED, JSON.stringify(data.curatorPinned));
     if (typeof data.curatorLast === "string" && data.curatorLast) await AsyncStorage.setItem(CURATOR_LAST, data.curatorLast);
     if (data.security) await AsyncStorage.setItem(SECURITY_KEY, JSON.stringify(data.security));
+    // Сначала импортированный blocklist, затем MCP: сервер не должен успеть
+    // сходить в сеть под старой конфигурацией безопасности.
+    if (data.mcp) await replaceMcpServers(data.mcp);
 
     return {
       ok: true,
@@ -285,6 +307,8 @@ export async function importBackupFromFile(): Promise<{ ok: boolean; message: st
     };
   } catch (e: any) {
     return { ok: false, message: String(e?.message || e) };
+  } finally {
+    releaseMcp?.();
   }
 }
 
@@ -293,24 +317,37 @@ export async function importBackupFromFile(): Promise<{ ok: boolean; message: st
  * Раньше экран настроек тёр только 5 ключей из ~20 — память, задачи,
  * cron, kanban, MCP, вебхуки, usage и настройки оставались жить.
  */
-export async function wipeAllData(): Promise<void> {
-  const keys = [
-    KEYS_SESSIONS, KEYS_ACTIVE, KEYS_THEME, KEYS_LANG, VIBE_PROJECTS,
-    MEM_USER, MEM_MEMORY, TODO_KEY, CRON_KEY, AGENT_CONFIG_KEY, TOOLSETS_KEY,
-    VOICE_KEY, KANBAN_KEY, MCP_KEY, WEBHOOK_KEY, USAGE_KEY,
-    CURATOR_PINNED, CURATOR_LAST, SECURITY_KEY, "aso_onboarding_done",
-  ];
-  for (const k of keys) { try { await AsyncStorage.removeItem(k); } catch {} }
+export function wipeAllData(): Promise<void> {
+  return withBackupLock(wipeAllDataLocked);
+}
+
+async function wipeAllDataLocked(): Promise<void> {
+  // MCP-вызовы не стартуют, список серверов и кэш снимаются под тем же локом,
+  // что и add/remove/toggle; security стирается только после этого.
+  const releaseMcp = suspendMcp();
   try {
-    const all = await AsyncStorage.getAllKeys();
-    const extra = all.filter((k) => k.startsWith(VIBE_MSGS_PREFIX));
-    for (const k of extra) { try { await AsyncStorage.removeItem(k); } catch {} }
-  } catch {}
-  for (const k of [KEYS_PROVIDERS, "aso_token", "aso_device"]) {
-    try { await SecureStore.deleteItemAsync(k); } catch {}
+    await wipeMcpStorage(async () => {
+      const keys = [
+        KEYS_SESSIONS, KEYS_ACTIVE, KEYS_THEME, KEYS_LANG, VIBE_PROJECTS,
+        MEM_USER, MEM_MEMORY, TODO_KEY, CRON_KEY, AGENT_CONFIG_KEY, TOOLSETS_KEY,
+        VOICE_KEY, KANBAN_KEY, WEBHOOK_KEY, USAGE_KEY,
+        CURATOR_PINNED, CURATOR_LAST, SECURITY_KEY, "aso_onboarding_done",
+      ];
+      for (const k of keys) { try { await AsyncStorage.removeItem(k); } catch {} }
+      try {
+        const all = await AsyncStorage.getAllKeys();
+        const extra = all.filter((k) => k.startsWith(VIBE_MSGS_PREFIX));
+        for (const k of extra) { try { await AsyncStorage.removeItem(k); } catch {} }
+      } catch {}
+      for (const k of [KEYS_PROVIDERS, "aso_token", "aso_device"]) {
+        try { await SecureStore.deleteItemAsync(k); } catch {}
+      }
+      try {
+        const vibe = new Directory(Paths.document, "vibe");
+        if (vibe.exists) vibe.delete();
+      } catch {}
+    });
+  } finally {
+    releaseMcp();
   }
-  try {
-    const vibe = new Directory(Paths.document, "vibe");
-    if (vibe.exists) vibe.delete();
-  } catch {}
 }
