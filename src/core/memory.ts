@@ -40,12 +40,44 @@ function genId(): string {
   return "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
+/** Устаревшая запись про файлы: Download/aso → Aso/files по умолчанию. */
+const LEGACY_FILE_PLACE_RE =
+  /файлы(?:\s+для\s+пользователя)?\s+кладу\s+в\s+`?(?:\/storage\/emulated\/0\/)?Download\/aso\/?`?/gi;
+const NEW_FILE_PLACE =
+  "файлы для пользователя по умолчанию кладу в Aso/files, в другое место только если попросит пользователь";
+
+/** Точечная миграция: меняет только устаревшую фразу, остальные записи не трогает. */
+export function migrateLegacyMemoryArray(entries: MemoryEntry[]): boolean {
+  let changed = false;
+  for (const e of entries) {
+    if (!e || typeof e.text !== "string") continue;
+    const next = e.text.replace(LEGACY_FILE_PLACE_RE, NEW_FILE_PLACE);
+    if (next !== e.text) {
+      e.text = next;
+      e.updatedAt = Date.now();
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** Прогнать миграцию на старте приложения; ошибки хранилища не роняют запуск. */
+export async function migrateLegacyMemory(): Promise<void> {
+  try {
+    await load("memory");
+  } catch {}
+}
+
 async function load(target: MemoryTarget): Promise<MemoryEntry[]> {
   try {
     const raw = await AsyncStorage.getItem(KEYS[target]);
     if (!raw) return [];
     const arr = JSON.parse(raw) as MemoryEntry[];
-    return Array.isArray(arr) ? arr : [];
+    if (!Array.isArray(arr)) return [];
+    if (target === "memory" && migrateLegacyMemoryArray(arr)) {
+      await AsyncStorage.setItem(KEYS[target], JSON.stringify(arr)).catch(() => {});
+    }
+    return arr;
   } catch {
     return [];
   }

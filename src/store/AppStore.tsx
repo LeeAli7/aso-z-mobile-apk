@@ -385,6 +385,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       } catch {}
       dispatch({ type: "SET_MODELS", models: loadModels() });
+      // Точечно чиним устаревшую запись памяти про Download/aso (остальное не трогаем).
+      try {
+        const { migrateLegacyMemory } = await import("../core/memory");
+        await migrateLegacyMemory();
+      } catch {}
       // кастомные провайдеры пользователя (SecureStore)
       const customs = await listCustomProviders().catch(() => []);
       dispatch({ type: "SET_CUSTOM_MODELS", models: providersToModels(customs) });
