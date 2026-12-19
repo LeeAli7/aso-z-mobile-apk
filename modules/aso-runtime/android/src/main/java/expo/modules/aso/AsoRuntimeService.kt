@@ -45,6 +45,7 @@ class AsoRuntimeService : Service() {
             return START_NOT_STICKY
         }
         createChannel()
+        cancelServiceNotifications(keepCurrent = true)
         val notification = buildNotification()
         // startForeground НИКОГДА не должен ронять процесс: сервис нужен только
         // чтобы работу не убили в фоне. Если система отказывает (Android 14+:
@@ -90,6 +91,7 @@ class AsoRuntimeService : Service() {
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Exception) {}
+        cancelServiceNotifications(keepCurrent = false)
         super.onDestroy()
     }
 
@@ -146,6 +148,25 @@ class AsoRuntimeService : Service() {
         }
     }
 
+    /** На некоторых прошивках после перезапуска службы остаётся старая копия
+     *  уведомления с другим id. На старте гасим всё из канала, кроме текущего,
+     *  на остановке — весь канал целиком. */
+    private fun cancelServiceNotifications(keepCurrent: Boolean) {
+        try {
+            val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 23) {
+                for (n in mgr.activeNotifications) {
+                    if (keepCurrent && n.id == NOTIF_ID) continue
+                    val ch = if (Build.VERSION.SDK_INT >= 26) n.notification.channelId else null
+                    if (ch == CHANNEL_ID) mgr.cancel(n.tag, n.id)
+                }
+            }
+            if (!keepCurrent) mgr.cancel(NOTIF_ID)
+        } catch (e: Exception) {
+            Log.w("AsoRuntimeService", "cleanup notifications failed: $e")
+        }
+    }
+
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -166,6 +187,7 @@ class AsoRuntimeService : Service() {
             .setSmallIcon(R.drawable.aso_notif)
             .setContentIntent(pi)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .build()
     }

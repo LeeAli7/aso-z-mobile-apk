@@ -22,6 +22,11 @@ export interface ExitEvent {
   code: number;
 }
 
+export interface ApprovalDecisionEvent {
+  id: string;
+  decision: string;
+}
+
 export interface ExitReason {
   /** Момент выхода (мс). */
   when: number;
@@ -74,6 +79,7 @@ export interface AsoRuntimeNative {
 type AsoRuntimeEvents = {
   onOutput: (e: OutputEvent) => void;
   onExit: (e: ExitEvent) => void;
+  onApprovalDecision: (e: ApprovalDecisionEvent) => void;
 };
 
 /** SDK 52+: requireNativeModule возвращает объект-EventEmitter — addListener типизируется картой событий.
@@ -167,6 +173,13 @@ export function onOutput(listener: (e: OutputEvent) => void): EventSubscription 
 
 export function onExit(listener: (e: ExitEvent) => void): EventSubscription {
   return requireNative().addListener("onExit", listener);
+}
+
+/** Решение из кнопки уведомления подтверждения (приходит даже в фоне). */
+export function onApprovalDecision(
+  listener: (e: ApprovalDecisionEvent) => void,
+): EventSubscription | null {
+  return native?.addListener("onApprovalDecision", listener) ?? null;
 }
 /**
  * Держать процесс живым на время работы агента.

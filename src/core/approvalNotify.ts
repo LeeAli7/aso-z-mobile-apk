@@ -23,6 +23,7 @@ import {
   cancelApprovalNotify,
   canApprovalNotify,
   notifyApproval,
+  onApprovalDecision,
   takeApprovalDecision,
 } from "aso-runtime";
 
@@ -49,6 +50,33 @@ function stopPoll(): void {
   }
 }
 
+/** В одной сессии отвечать можно только на первую карточку — уведомления
+ *  для хвоста очереди не показываем. */
+function headIds(list: ApprovalRequest[]): Set<string> {
+  const seen = new Set<string>();
+  const out = new Set<string>();
+  for (const req of list) {
+    if (seen.has(req.sessionId)) continue;
+    seen.add(req.sessionId);
+    out.add(req.id);
+  }
+  return out;
+}
+
+/** Применить решение из уведомления один раз. Возвращает true, если запрос
+ *  действительно закрыт. */
+function applyDecision(id: string, fallback?: "once" | "deny"): boolean {
+  const d = takeApprovalDecision(id) || fallback;
+  if (d !== "once" && d !== "deny") return false;
+  const ok = resolveApproval(id, d);
+  if (ok) {
+    shown.delete(id);
+    cancelApprovalNotify(id);
+    ensurePoll();
+  }
+  return ok;
+}
+
 function ensurePoll(): void {
   if (shown.size === 0) {
     stopPoll();
@@ -64,8 +92,7 @@ function ensurePoll(): void {
           shown.delete(id);
           continue;
         }
-        const decision = takeApprovalDecision(id);
-        if (decision) resolveApproval(id, decision);
+        applyDecision(id);
       }
       ensurePoll();
     }, 500);
@@ -99,8 +126,9 @@ async function showOne(req: ApprovalRequest): Promise<void> {
   try {
     const permitted = await ensureNotifyPermission();
     if (!permitted) return;
-    const cur = getPendingApprovals().find((r) => r.id === req.id);
-    if (!cur || !shouldNotify(cur)) return;
+    const list = getPendingApprovals();
+    const cur = list.find((r) => r.id === req.id);
+    if (!cur || !headIds(list).has(cur.id) || !shouldNotify(cur)) return;
     if (notifyApproval(...payload(cur))) {
       shown.add(cur.id);
       ensurePoll();
@@ -113,10 +141,16 @@ async function showOne(req: ApprovalRequest): Promise<void> {
 function sync(forceRepost = false): void {
   const list = getPendingApprovals();
   const alive = new Set(list.map((r) => r.id));
+  const heads = headIds(list);
   for (const id of Array.from(shown)) {
-    if (!alive.has(id)) hide(id);
+    if (!alive.has(id) || !heads.has(id)) hide(id);
   }
   for (const req of list) {
+    // Хвост очереди той же сессии уведомлением подтвердить нельзя —
+    // resolveApproval отклонит ответ, и запрос «зависнет». Покажем его,
+    // когда он станет первым.
+    if (!heads.has(req.id)) continue;
+    if (applyDecision(req.id)) continue;
     if (!shouldNotify(req)) {
       if (shown.has(req.id)) hide(req.id);
       continue;
@@ -136,6 +170,16 @@ function ensureStarted(): void {
   if (started) return;
   started = true;
   subscribeApprovals(() => sync());
+  // Кнопка в уведомлении приходит событием из нативного receiver. Это
+  // единственный путь, работающий в фоне: React Native приостанавливает
+  // setInterval, когда активность на паузе.
+  onApprovalDecision((e) => {
+    if (!e || typeof e.id !== "string") return;
+    const d = e.decision === "once" || e.decision === "deny" ? e.decision : undefined;
+    if (!d) return;
+    applyDecision(e.id, d);
+    sync();
+  });
   AppState.addEventListener("change", (st) => {
     if (st === "active") sync(true);
     else sync();

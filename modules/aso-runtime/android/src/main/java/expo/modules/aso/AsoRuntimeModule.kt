@@ -121,7 +121,23 @@ class AsoRuntimeModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("AsoRuntime")
 
-        Events("onOutput", "onExit")
+        Events("onOutput", "onExit", "onApprovalDecision")
+
+        // Решение из кнопки уведомления приходит событием: JS-таймеры в фоне
+        // React Native приостанавливает, поэтому опрос takeApprovalDecision
+        // не срабатывает, пока приложение свёрнуто.
+        OnCreate {
+            AsoApprovalReceiver.onDecision = { id, decision ->
+                try {
+                    sendEvent("onApprovalDecision", mapOf("id" to id, "decision" to decision))
+                } catch (e: Exception) {
+                    Log.w(tag, "approval event failed: $e")
+                }
+            }
+        }
+        OnDestroy {
+            AsoApprovalReceiver.onDecision = null
+        }
 
         AsyncFunction("isInstalled") { promise: expo.modules.kotlin.Promise ->
             // ВАЖНО (v2.5.16): установлено = маркер ЕСТЬ И версия СОВПАДАЕТ.
@@ -141,7 +157,6 @@ class AsoRuntimeModule : Module() {
             GlobalScope.launch(Dispatchers.IO) {
                 try {
                     installBootstrap()
-                    AsoRuntimeService.start(context())
                     promise.resolve(mapOf("ok" to true, "prefix" to prefixDir().absolutePath))
                 } catch (e: Exception) {
                     Log.e(tag, "bootstrap install failed", e)
@@ -153,7 +168,6 @@ class AsoRuntimeModule : Module() {
         AsyncFunction("exec") { cmd: String, cwd: String?, promise: expo.modules.kotlin.Promise ->
             try {
                 require(bootstrapMarker().exists()) { "bootstrap not installed" }
-                AsoRuntimeService.start(context())
                 val proc = startProcess(cmd, cwd)
                 val id = ++sessionSeq
                 sessions[id] = proc
@@ -178,7 +192,6 @@ class AsoRuntimeModule : Module() {
             GlobalScope.launch(Dispatchers.IO) {
                 try {
                     require(bootstrapMarker().exists()) { "bootstrap not installed" }
-                    AsoRuntimeService.start(context())
                     val proc = startProcess(cmd, cwd)
                     val sb = StringBuilder()
                     // Вывод читаем в отдельном потоке: иначе длинный процесс,

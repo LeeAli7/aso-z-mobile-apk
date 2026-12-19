@@ -20,6 +20,10 @@ class AsoApprovalReceiver : BroadcastReceiver() {
         const val EXTRA_ID = "approvalId"
         const val EXTRA_DECISION = "decision"
 
+        /** Мост в работающий JS: решение приходит событием, а не опросом
+         *  setInterval — React Native ставит таймеры на паузу в фоне. */
+        @Volatile var onDecision: ((String, String) -> Unit)? = null
+
         fun notificationId(approvalId: String): Int = ("approval:" + approvalId).hashCode()
     }
 
@@ -35,6 +39,11 @@ class AsoApprovalReceiver : BroadcastReceiver() {
                 .apply()
             val mgr = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             mgr.cancel(notificationId(id))
+            try {
+                onDecision?.invoke(id, decision)
+            } catch (e: Exception) {
+                Log.w("AsoRuntime", "approval event failed: $e")
+            }
         } catch (e: Exception) {
             Log.w("AsoRuntime", "approval action failed: $e")
         }

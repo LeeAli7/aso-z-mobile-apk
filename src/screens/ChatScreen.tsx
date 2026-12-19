@@ -536,12 +536,14 @@ const cornerStyle = useAnimatedStyle(() => ({
   const [chainTarget, setChainTarget] = useState<Msg[] | null>(null);
   const [bgTasks, setBgTasks] = useState<PopoverTask[]>([]);
   const [bgCount, setBgCount] = useState(0);
+  const [bgActive, setBgActive] = useState(false);
 
   // Фоновые задачи держат процесс живым. Ходы агента ставят свою метку сами
-  // (в streamAgentChat/streamChat), поэтому здесь только счётчик фона.
+  // (в streamAgentChat/streamChat). Взвод cron-задачи (enabled) — не работа:
+  // она не должна держать «Агент Aso активен» вечно.
   useEffect(() => {
-    wake("bg", bgCount > 0);
-  }, [bgCount]);
+    wake("bg", bgActive);
+  }, [bgActive]);
 
   // Сторож службы: «Работаю над задачей» не должна висеть в шторке, когда
   // работы нет (обещание могло умереть, ключ потеряться при перезагрузке JS).
@@ -746,9 +748,15 @@ const cornerStyle = useAnimatedStyle(() => ({
       try {
         const { listRunning } = await import("../core/background");
         const reg = await listRunning();
-        if (alive) setBgCount(bgTasks.length + reg.filter((t) => t.kind !== "stream").length);
+        // Стримы уже держат службу своей меткой streamAgentChat; cron — это
+        // лишь «взведено», а не идущая работа. Службу держат runtime/delegate.
+        const working = reg.some((t) => t.kind === "runtime" || t.kind === "delegate");
+        if (alive) {
+          setBgCount(reg.length);
+          setBgActive(working);
+        }
       } catch {
-        if (alive) setBgCount(bgTasks.length);
+        /* реестр недоступен — не считаем это работой */
       }
     };
     void upd();
@@ -757,7 +765,7 @@ const cornerStyle = useAnimatedStyle(() => ({
       alive = false;
       clearInterval(iv);
     };
-  }, [bgTasks.length]);
+  }, []);
   // ── Голосовой ввод (expo-speech-recognition: Android SpeechRecognizer / iOS / web).
   // Транскрипт дописывается в поле, отправки без проверки нет.
   const [recording, setRecording] = useState(false);
