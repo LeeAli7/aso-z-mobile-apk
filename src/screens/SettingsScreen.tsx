@@ -46,6 +46,23 @@ import {
   type MemoryUsage,
 } from "../core/memory";
 import { listToolsets, setToolsetEnabled, resetToolsetOverrides } from "../core/toolsets";
+import {
+  loadSearchConfig,
+  saveSearchConfig,
+  loadSearchKeysStrict,
+  saveSearchKey,
+  deleteSearchKey,
+  testSearchProviders,
+  describeSearchAttempt,
+  normalizeSearchConfig,
+  SEARCH_PROVIDERS,
+  SEARCH_AVAILABLE,
+  DEFAULT_SEARCH_ORDER,
+  type SearchConfig,
+  type SearchKeys,
+  type SearchProviderId,
+  type SearchAttempt,
+} from "../core/webSearch";
 import { runCurator } from "../core/selfImprove";
 import { confirmDangerous } from "../core/confirm";
 import { config, setApiBase } from "../core/env";
@@ -251,6 +268,17 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
   const [toolsetsFailed, setToolsetsFailed] = useState(false);
   const [toolsetsBusy, setToolsetsBusy] = useState(false);
   const toolsetBusyRef = useRef(false);
+  // Поиск в интернете: порядок/включение провайдеров + ключи Brave/Tavily.
+  const [searchCfg, setSearchCfg] = useState<SearchConfig>(() => normalizeSearchConfig({ order: DEFAULT_SEARCH_ORDER }));
+  const [searchCfgLoaded, setSearchCfgLoaded] = useState(false);
+  const [searchKeys, setSearchKeys] = useState<SearchKeys>({});
+  const [searchKeysFailed, setSearchKeysFailed] = useState(false);
+  const [searchKeyDrafts, setSearchKeyDrafts] = useState<{ brave: string; tavily: string }>({ brave: "", tavily: "" });
+  const [searchBusy, setSearchBusy] = useState(false);
+  const searchBusyRef = useRef(false);
+  const [searchProbe, setSearchProbe] = useState<SearchAttempt[] | null>(null);
+  const [searchProbeAt, setSearchProbeAt] = useState("");
+  const [searchProbeCurrent, setSearchProbeCurrent] = useState<string | null>(null);
   const [perms, setPerms] = useState<ToolPermissions>({ terminal: "allow", files: "allow", network: "allow" });
   const [permsLoaded, setPermsLoaded] = useState(false);
   const [permsFailed, setPermsFailed] = useState(false);
@@ -272,11 +300,22 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
 
   const refreshAgent = useCallback(async () => {
     const memTask = refreshMemory();
-    const [skillsRes, tsRes, permRes] = await Promise.allSettled([
+    const [skillsRes, tsRes, permRes, searchCfgRes, searchKeysRes] = await Promise.allSettled([
       listSkills(),
       listToolsets(),
       loadPermissionsStrict(),
+      loadSearchConfig(),
+      loadSearchKeysStrict(),
     ]);
+    if (searchCfgRes.status === "fulfilled") setSearchCfg(searchCfgRes.value);
+    if (searchKeysRes.status === "fulfilled") {
+      setSearchKeys(searchKeysRes.value);
+      setSearchKeysFailed(false);
+    } else {
+      setSearchKeys({});
+      setSearchKeysFailed(true);
+    }
+    setSearchCfgLoaded(true);
     if (skillsRes.status === "fulfilled") setSkills(skillsRes.value);
     if (tsRes.status === "fulfilled") {
       setToolsets(tsRes.value);
@@ -451,6 +490,124 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
       setToolsetsBusy(false);
     }
   }, [refreshAgent]);
+
+  const persistSearchConfig = useCallback(
+    async (next: SearchConfig) => {
+      if (searchBusyRef.current) return;
+      searchBusyRef.current = true;
+      setSearchBusy(true);
+      try {
+        const saved = await saveSearchConfig(next);
+        setSearchCfg(saved);
+        // Порядок/включение изменились — прошлая проверка уже неактуальна.
+        setSearchProbe(null);
+        setSearchProbeAt("");
+      } catch {
+        showToast("err", "Настройка поиска не сохранена");
+      } finally {
+        searchBusyRef.current = false;
+        setSearchBusy(false);
+      }
+    },
+    [],
+  );
+
+  const toggleSearchProvider = useCallback(
+    (id: SearchProviderId, enabled: boolean) => {
+      const disabled = enabled
+        ? searchCfg.disabled.filter((x) => x !== id)
+        : [...new Set([...searchCfg.disabled, id])];
+      void persistSearchConfig({ ...searchCfg, disabled });
+    },
+    [searchCfg, persistSearchConfig],
+  );
+
+  const moveSearchProvider = useCallback(
+    (id: SearchProviderId, dir: -1 | 1) => {
+      const order = [...searchCfg.order];
+      const i = order.indexOf(id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= order.length) return;
+      [order[i], order[j]] = [order[j], order[i]];
+      void persistSearchConfig({ ...searchCfg, order });
+    },
+    [searchCfg, persistSearchConfig],
+  );
+
+  const saveProviderKey = useCallback(
+    async (id: "brave" | "tavily") => {
+      if (searchBusyRef.current) return;
+      if (!SEARCH_AVAILABLE) {
+        showToast("info", "Ключи поиска доступны только в приложении на телефоне");
+        return;
+      }
+      const draft = searchKeyDrafts[id].trim();
+      if (!draft) {
+        showToast("info", "Вставь API-ключ в поле выше");
+        return;
+      }
+      searchBusyRef.current = true;
+      setSearchBusy(true);
+      try {
+        const keys = await saveSearchKey(id, draft);
+        setSearchKeys(keys);
+        setSearchKeysFailed(false);
+        setSearchKeyDrafts((p) => ({ ...p, [id]: "" }));
+        setSearchProbe(null);
+        setSearchProbeAt("");
+        showToast("ok", "Ключ сохранён в приватном хранилище");
+      } catch {
+        showToast("err", "Не удалось сохранить данные: приватное хранилище недоступно");
+      } finally {
+        searchBusyRef.current = false;
+        setSearchBusy(false);
+      }
+    },
+    [searchKeyDrafts],
+  );
+
+  const removeProviderKey = useCallback(async (id: "brave" | "tavily") => {
+    if (searchBusyRef.current) return;
+    searchBusyRef.current = true;
+    setSearchBusy(true);
+    try {
+      const keys = await deleteSearchKey(id);
+      setSearchKeys(keys);
+      setSearchKeysFailed(false);
+      setSearchProbe(null);
+      setSearchProbeAt("");
+      showToast("ok", "Ключ удалён из приватного хранилища");
+    } catch {
+      showToast("err", "Не удалось удалить данные из приватного хранилища");
+    } finally {
+      searchBusyRef.current = false;
+      setSearchBusy(false);
+    }
+  }, []);
+
+  const runSearchProbe = useCallback(async () => {
+    if (searchBusyRef.current) return;
+    searchBusyRef.current = true;
+    setSearchBusy(true);
+    setSearchProbe([]);
+    setSearchProbeAt("");
+    setSearchProbeCurrent(null);
+    try {
+      const attempts = await testSearchProviders("новости сегодня", searchCfg, undefined, {
+        onStart: (a) => setSearchProbeCurrent(a.name),
+        onAttempt: (a) => setSearchProbe((prev) => [...(prev ?? []), a]),
+      });
+      setSearchProbe(attempts);
+      setSearchProbeAt(new Date().toLocaleTimeString("ru-RU"));
+    } catch {
+      setSearchProbe(null);
+      showToast("err", "Не удалось проверить поиск");
+    } finally {
+      setSearchProbeCurrent(null);
+      searchBusyRef.current = false;
+      setSearchBusy(false);
+    }
+  }, [searchCfg]);
 
   const renderMemorySection = (target: MemoryTarget, title: string, hint: string) => {
     const entries = mem[target];
@@ -669,6 +826,13 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
             dispatch({ type: "SET_ACTIVE", sessionId: null });
             dispatch({ type: "SET_TOKEN", token: null });
             dispatch({ type: "SET_PROFILE", profile: null });
+            // Локальный UI поиска не должен показывать стёртые key/config до рефокуса.
+            setSearchKeys({});
+            setSearchKeysFailed(false);
+            setSearchKeyDrafts({ brave: "", tavily: "" });
+            setSearchCfg(normalizeSearchConfig({ order: DEFAULT_SEARCH_ORDER }));
+            setSearchProbe(null);
+            setSearchProbeAt("");
             showToast("ok", "Все данные очищены");
           } catch (e: any) {
             showToast("err", String(e?.message || e));
@@ -1035,6 +1199,186 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
               )}
               {toolsetsBusy && (
                 <Text style={{ color: theme.mute, fontSize: 11.5, marginTop: 4 }}>Сохранение…</Text>
+              )}
+            </View>
+            <DeptDivider theme={theme} />
+            <View style={{ padding: 14, backgroundColor: theme.surface }}>
+              <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 4 }}>Поиск в интернете</Text>
+              <Text style={{ color: theme.dim, fontSize: 11.5, lineHeight: 17, marginBottom: 8 }}>
+                Провайдеры пробуются по порядку; при DNS/сетевой ошибке, HTTP 4xx/5xx или пустом
+                результате поиск автоматически переходит к следующему. Неофициальные провайдеры
+                без ключа нестабильны. Ключи Brave/Tavily хранятся только в приватном хранилище.
+              </Text>
+              {!SEARCH_AVAILABLE && (
+                <Text style={{ color: theme.warn, fontSize: 11.5, lineHeight: 17, marginBottom: 8 }}>
+                  В web-превью поиск и ключи недоступны: браузер блокирует сетевые запросы (CORS),
+                  а приватного хранилища нет. Проверяй на телефоне.
+                </Text>
+              )}
+              {searchKeysFailed && (
+                <Text style={{ color: theme.danger, fontSize: 11.5, lineHeight: 17, marginBottom: 8 }}>
+                  Не удалось прочесть приватное хранилище ключей — ключи не загружены.
+                </Text>
+              )}
+              {!searchCfgLoaded ? (
+                <Text style={{ color: theme.mute, fontSize: 12 }}>Загрузка…</Text>
+              ) : (
+                searchCfg.order.map((id, i) => {
+                  const meta = SEARCH_PROVIDERS.find((p) => p.id === id);
+                  if (!meta) return null;
+                  const enabled = !searchCfg.disabled.includes(id);
+                  const keyId = id === "brave" || id === "tavily" ? id : null;
+                  const keySaved = keyId ? Boolean(searchKeys[keyId]) : false;
+                  const canUp = i > 0 && !searchBusy;
+                  const canDown = i < searchCfg.order.length - 1 && !searchBusy;
+                  return (
+                    <View key={id}>
+                      {i > 0 && <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 8 }} />}
+                      <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
+                        <View style={{ flex: 1, paddingRight: 10 }}>
+                          <Text style={{ color: theme.text, fontSize: 13, fontFamily: fonts.mono }}>{meta.name}</Text>
+                          <Text style={{ color: theme.dim, fontSize: 11.5, marginTop: 2 }}>{meta.host}</Text>
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 5 }}>
+                            {meta.unstable && (
+                              <Text style={{ color: theme.warn, fontSize: 10, borderWidth: 1, borderColor: theme.border, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1 }}>
+                                нестабильный · без ключа
+                              </Text>
+                            )}
+                            {meta.keyRequired && (
+                              <Text
+                                style={{
+                                  color: searchKeysFailed ? theme.danger : keySaved ? theme.ok : theme.dim,
+                                  fontSize: 10,
+                                  borderWidth: 1,
+                                  borderColor: theme.border,
+                                  borderRadius: 4,
+                                  paddingHorizontal: 5,
+                                  paddingVertical: 1,
+                                }}
+                              >
+                                {searchKeysFailed ? "хранилище недоступно" : keySaved ? "ключ сохранён" : "нужен ключ"}
+                              </Text>
+                            )}
+                          </View>
+                        </View>
+                        <View style={{ alignItems: "flex-end" }}>
+                          <Toggle
+                            value={enabled}
+                            onChange={(v) => toggleSearchProvider(id, v)}
+                            theme={theme}
+                            disabled={searchBusy}
+                            accessibilityLabel={`Поиск ${meta.name}: ${enabled ? "включён" : "выключен"}`}
+                          />
+                          <View style={{ flexDirection: "row", marginTop: 4 }}>
+                            <Pressable
+                              onPress={() => moveSearchProvider(id, -1)}
+                              disabled={!canUp}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Поднять ${meta.name} выше`}
+                              style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", opacity: canUp ? 1 : 0.25 }}
+                            >
+                              <Text style={{ color: theme.text, fontSize: 18 }}>↑</Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => moveSearchProvider(id, 1)}
+                              disabled={!canDown}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Опустить ${meta.name} ниже`}
+                              style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", opacity: canDown ? 1 : 0.25 }}
+                            >
+                              <Text style={{ color: theme.text, fontSize: 18 }}>↓</Text>
+                            </Pressable>
+                          </View>
+                        </View>
+                      </View>
+                      {keyId && SEARCH_AVAILABLE && (
+                        <View style={{ marginTop: 6 }}>
+                          <TextInput
+                            value={searchKeyDrafts[keyId]}
+                            onChangeText={(v) => setSearchKeyDrafts((p) => ({ ...p, [keyId]: v }))}
+                            placeholder={keySaved ? `заменить ключ ${meta.name}` : `API-ключ ${meta.name}`}
+                            placeholderTextColor={theme.mute}
+                            secureTextEntry
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            accessibilityLabel={`API-ключ ${meta.name}`}
+                            style={[inputStyle(theme), { fontFamily: fonts.mono }]}
+                          />
+                          <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
+                            <Button
+                              title={keySaved ? "Заменить ключ" : "Сохранить ключ"}
+                              variant="secondary"
+                              fullWidth
+                              style={{ flex: 1 }}
+                              loading={searchBusy}
+                              disabled={searchBusy}
+                              onPress={() => void saveProviderKey(keyId)}
+                            />
+                            {keySaved && (
+                              <Button
+                                title="Удалить"
+                                variant="danger"
+                                style={{ flex: 1 }}
+                                disabled={searchBusy}
+                                onPress={() => void removeProviderKey(keyId)}
+                              />
+                            )}
+                          </View>
+                        </View>
+                      )}
+                    </View>
+                  );
+                })
+              )}
+              <View style={{ height: 10 }} />
+              <Button
+                title="Проверить поиск"
+                variant="secondary"
+                fullWidth
+                loading={searchBusy}
+                disabled={searchBusy || !searchCfgLoaded || !SEARCH_AVAILABLE}
+                onPress={() => void runSearchProbe()}
+              />
+              {searchProbeCurrent && (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={{ color: theme.dim, fontSize: 11.5, marginTop: 8 }}
+                >
+                  Проверяю: {searchProbeCurrent}…
+                </Text>
+              )}
+              {searchProbe && searchProbe.length > 0 && (
+                <View style={{ marginTop: 10 }} accessibilityLiveRegion="polite">
+                  <Text style={{ color: theme.dim, fontSize: 11.5, marginBottom: 4 }}>
+                    Проверка запроса «новости сегодня»{searchProbeAt ? ` · ${searchProbeAt}` : ""}
+                  </Text>
+                  {searchProbe.map((a) => {
+                    const skipped = a.status === "disabled" || a.status === "no_key";
+                    return (
+                      <View key={a.id} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", paddingVertical: 4 }}>
+                        <View style={{ flex: 1, minWidth: 0, paddingRight: 10 }}>
+                          <Text style={{ color: theme.text, fontSize: 12, fontFamily: fonts.mono }}>{a.name}</Text>
+                          <Text style={{ color: theme.dim, fontSize: 11 }}>{a.host}</Text>
+                        </View>
+                        <View style={{ flexShrink: 1, maxWidth: "58%", alignItems: "flex-end" }}>
+                          <Text
+                            numberOfLines={2}
+                            style={{
+                              color: skipped ? theme.mute : a.status === "ok" ? theme.ok : theme.danger,
+                              fontSize: 11.5,
+                              textAlign: "right",
+                            }}
+                          >
+                            {describeSearchAttempt(a)}
+                          </Text>
+                          <Text style={{ color: theme.mute, fontSize: 11, fontFamily: fonts.mono }}>
+                            {skipped ? "—" : `${a.durationMs} мс`}
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
               )}
             </View>
           </View>

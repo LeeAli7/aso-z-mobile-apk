@@ -39,6 +39,9 @@ const USAGE_KEY = "aso_usage";
 const CURATOR_PINNED = "aso_curator_pinned";
 const CURATOR_LAST = "aso_curator_last";
 const SECURITY_KEY = "aso_security_config";
+const SEARCH_CONFIG_KEY = "aso_search_config";
+const SEARCH_LEGACY_KEYS_KEY = "aso_search_keys";
+const SEARCH_KEY_NAMES = ["aso_search_key_brave", "aso_search_key_tavily"];
 
 const EXPORT_NAME = "aso-z-backup.json";
 const EXPORT_MIME = "application/json";
@@ -331,7 +334,7 @@ async function wipeAllDataLocked(): Promise<void> {
         KEYS_SESSIONS, KEYS_ACTIVE, KEYS_THEME, KEYS_LANG, VIBE_PROJECTS,
         MEM_USER, MEM_MEMORY, TODO_KEY, CRON_KEY, AGENT_CONFIG_KEY, TOOLSETS_KEY,
         VOICE_KEY, KANBAN_KEY, WEBHOOK_KEY, USAGE_KEY,
-        CURATOR_PINNED, CURATOR_LAST, SECURITY_KEY, "aso_onboarding_done",
+        CURATOR_PINNED, CURATOR_LAST, SECURITY_KEY, SEARCH_CONFIG_KEY, "aso_onboarding_done",
       ];
       for (const k of keys) { try { await AsyncStorage.removeItem(k); } catch {} }
       try {
@@ -339,7 +342,7 @@ async function wipeAllDataLocked(): Promise<void> {
         const extra = all.filter((k) => k.startsWith(VIBE_MSGS_PREFIX));
         for (const k of extra) { try { await AsyncStorage.removeItem(k); } catch {} }
       } catch {}
-      for (const k of [KEYS_PROVIDERS, "aso_token", "aso_device"]) {
+      for (const k of [KEYS_PROVIDERS, "aso_token", "aso_device", SEARCH_LEGACY_KEYS_KEY, ...SEARCH_KEY_NAMES]) {
         try { await SecureStore.deleteItemAsync(k); } catch {}
       }
       try {
