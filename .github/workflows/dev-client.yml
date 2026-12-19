@@ -1,7 +1,7 @@
 name: Build dev-client APK
 
 # Собирается вручную: APK-«пульт», который грузит JS с Metro (expo start --dev-client).
-# Ставится РЯДОМ с боевым Aso-z (другой пакет app.aso.zmobile.dev), данные не трогает.
+# Ставится РЯДОМ с боевым Aso (другой пакет app.aso.zmobile.dev), данные не трогает.
 on:
   workflow_dispatch:
 

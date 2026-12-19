@@ -1,5 +1,5 @@
 /**
- * Aso-z 2.0 — навигация по Kimi (4 вкладки: Чат / Поиск / Агент / Мои).
+ * Aso 2.0 — навигация по Kimi (4 вкладки: Чат / Поиск / Агент / Мои).
  * Всё в стиле Kimi: тёмный #0D0D0D, капсулы, Geist Mono, без эмодзи.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";

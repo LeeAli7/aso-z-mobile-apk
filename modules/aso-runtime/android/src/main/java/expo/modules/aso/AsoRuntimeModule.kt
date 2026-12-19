@@ -298,7 +298,7 @@ class AsoRuntimeModule : Module() {
         // ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS НЕ требует permission
         // REQUEST_IGNORE_BATTERY_OPTIMIZATIONS в манифесте (в отличие от
         // ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) — просто показывает
-        // системный список приложений, где пользователь выбирает Aso-z.
+        // системный список приложений, где пользователь выбирает Aso.
         AsyncFunction("openBatterySettings") { promise: expo.modules.kotlin.Promise ->
             try {
                 val ctx = context()

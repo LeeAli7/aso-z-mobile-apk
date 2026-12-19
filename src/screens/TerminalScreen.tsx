@@ -37,7 +37,7 @@ export function TerminalScreen({ navigation }: { navigation: any }) {
   const insets = useSafeAreaInsets();
   const isTablet = useIsTablet();
   const [lines, setLines] = useState<Line[]>([
-    { id: "hello", kind: "out", text: "Aso-z terminal" },
+    { id: "hello", kind: "out", text: "Aso terminal" },
   ]);
   const [cmd, setCmd] = useState("");
   const [cwd, setCwd] = useState(DEFAULT_CWD);

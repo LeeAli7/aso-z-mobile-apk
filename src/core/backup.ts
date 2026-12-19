@@ -212,7 +212,7 @@ export async function exportBackupToFile(): Promise<{ ok: boolean; message: stri
     } catch {
       // fallback: если share по url не поддержан — хотя бы сообщение
       try {
-        await Share.share({ message: `Резервная копия Aso-z сохранена: Download/${name}` });
+        await Share.share({ message: `Резервная копия Aso сохранена: Download/${name}` });
       } catch {}
     }
 
@@ -242,7 +242,7 @@ async function importBackupFromFileLocked(): Promise<{ ok: boolean; message: str
     const data = JSON.parse(json) as BackupData;
 
     if (data.app !== "aso-z") {
-      return { ok: false, message: "Это не файл резервной копии Aso-z" };
+      return { ok: false, message: "Это не файл резервной копии Aso" };
     }
 
     // На время записи импорта MCP-вызовы не стартуют и старые сессии

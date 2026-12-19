@@ -186,7 +186,7 @@ interface SlideDef {
 function getSlides(s: ReturnType<typeof makeStyles>): SlideDef[] {
   return [
   {
-    kicker: "Aso-z",
+    kicker: "Aso",
     title: "Твой личный AI-агент\nв кармане",
     lead: (
       <>
@@ -218,7 +218,7 @@ function getSlides(s: ReturnType<typeof makeStyles>): SlideDef[] {
       t: "Зачем это нужно?",
       d: "Создание и редактирование проектов, сохранение результатов работы, быстрый доступ к загрузкам.",
     },
-    settings: { label: "«Все файлы»", path: "Настройки → Приложения → Aso-z" },
+    settings: { label: "«Все файлы»", path: "Настройки → Приложения → Aso" },
     primary: { label: "Разрешить доступ", action: "files" },
     ghost: "Пропустить",
   },
@@ -237,7 +237,7 @@ function getSlides(s: ReturnType<typeof makeStyles>): SlideDef[] {
       t: "Зачем это нужно?",
       d: "Команды, которые работают минуты, продолжают идти, даже когда телефон заблокирован.",
     },
-    settings: { label: "«Оптимизация батареи»", path: "Настройки → Батарея → Aso-z" },
+    settings: { label: "«Оптимизация батареи»", path: "Настройки → Батарея → Aso" },
     primary: { label: "Отключить ограничение", action: "battery" },
     ghost: "Пропустить",
   },
@@ -256,7 +256,7 @@ function getSlides(s: ReturnType<typeof makeStyles>): SlideDef[] {
       t: "Зачем это нужно?",
       d: "Ты не сидишь в приложении — а агент продолжает работать и сообщает результат.",
     },
-    settings: { label: "«Уведомления»", path: "Настройки → Приложения → Aso-z" },
+    settings: { label: "«Уведомления»", path: "Настройки → Приложения → Aso" },
     primary: { label: "Включить уведомления", action: "notifications" },
     ghost: "Пропустить",
   },

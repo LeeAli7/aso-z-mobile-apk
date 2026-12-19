@@ -1573,7 +1573,7 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
             </View>
             <View style={{ height: 8 }} />
             <Text style={{ color: theme.dim, fontSize: 12.5, lineHeight: 18 }}>
-              Aso-z — мобильный AI-ассистент. Код открыт на GitHub. Возникла проблема? Скажи в чате поддержке.
+              Aso — мобильный AI-ассистент. Код открыт на GitHub. Возникла проблема? Скажи в чате поддержке.
             </Text>
             <View style={{ height: 12 }} />
             {/* Журнал: одна кнопка, чтобы прислать всё «как было» без расспросов. */}
