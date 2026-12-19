@@ -780,6 +780,8 @@ export interface AgentRunOptions {
   contextWindow?: number;
   /** Автодокрутка короткого ответа после инструментов (по умолчанию вкл.). */
   autoContinue?: boolean;
+  /** Фоновая автозадача: ask-разрешения недоступны без пользователя. */
+  cron?: boolean;
   /** Инструменты, запрещённые к исполнению в этом ходе (в т.ч. если модель их всё же вернула). */
   blockedTools?: string[];
   /** Уровень рассуждения из окна модели: 0 — выкл, 1..3. */
@@ -1547,6 +1549,8 @@ async function streamAgentChatInner(
     const toolCtx = {
       projectId: options?.projectId,
       cwd: options?.cwd,
+      background: options?.cron === true,
+      signal: ctrl.signal,
       onProgress: options?.onToolProgress,
       model, // для delegate_task
     };

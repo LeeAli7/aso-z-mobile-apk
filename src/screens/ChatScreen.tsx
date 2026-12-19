@@ -2299,7 +2299,7 @@ const cornerStyle = useAnimatedStyle(() => ({
             sessionId: sid,
             contextWindow: prefs.ctxWindow,
             reasoning: prefs.reasoning,
-            ...(opts?.cron ? { autoContinue: false, blockedTools: ["rename_session"] } : {}),
+            ...(opts?.cron ? { autoContinue: false, blockedTools: ["rename_session"], cron: true } : {}),
             onToolProgress: (msg) => { beat(sid); if (activeIdRef.current === sid && !wasStopped()) setToolNote(msg); },
           },
         );

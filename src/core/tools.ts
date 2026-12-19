@@ -29,6 +29,10 @@ export interface ToolSpec {
 export interface ToolContext {
   projectId?: string;
   cwd?: string;
+  /** Фоновая автозадача: ask-подтверждение недоступно, не ждём модалку. */
+  background?: boolean;
+  /** Сигнал отмены хода (кнопка «Стоп»): прерывает ask-подтверждение. */
+  signal?: AbortSignal;
   /** Колбэк для длинных тулов (delegation) — статус в UI. */
   onProgress?: (msg: string) => void;
   model?: any;
@@ -254,6 +258,7 @@ export async function executeTool(
   // Модели (и старые системные промпты) зовут bash/glob/grep/edit — у нас таких
   // тулов нет, и агент тратил ход на «Tool ... does not exist». Переводим синонимы
   // в реальные инструменты вместо отказа.
+  const requestedName = String(name);
   const alias = resolveAlias(name, args);
   const spec = registry.get(alias ? alias.name : name);
   if (!spec) {
@@ -281,10 +286,49 @@ export async function executeTool(
   try {
     const { enabledTools } = await import("./toolsets");
     const allowed = await enabledTools();
-    if (!allowed.includes(name)) {
+    // rename_session — служебный и обещан «доступен всегда»; его нельзя терять
+    // при выключенном тулсете memory, иначе модель зовёт его и получает отказ.
+    if (name !== "rename_session" && !allowed.includes(name)) {
       return { ok: false, result: `Тулсет с тулом '${name}' выключен в настройках. Скажи пользователю включить его.` };
     }
-  } catch {}
+  } catch {
+    return {
+      ok: false,
+      result: "Не удалось проверить доступность тулсетов — вызов отклонён. Сообщи пользователю.",
+    };
+  }
+  // ── Разрешения по типам: терминал / файлы / сеть (allow/ask/deny) ──
+  try {
+    const { checkToolPermission, permissionKindForTool } = await import("./permissions");
+    // Алиасы bash/grep/glob могут выполняться через run_command: тогда нужен
+    // гейт терминала (и файлов/сети), иначе terminal=deny обходится синонимом.
+    const aliasedCommand = alias?.name === "run_command";
+    const permName = aliasedCommand
+      ? "run_command"
+      : permissionKindForTool(requestedName)
+        ? requestedName
+        : name;
+    const detail = String(
+      (args as Record<string, unknown>)?.command ??
+      (args as Record<string, unknown>)?.path ??
+      (args as Record<string, unknown>)?.file_path ??
+      (args as Record<string, unknown>)?.query ??
+      "",
+    );
+    const decision = await checkToolPermission(permName, detail, {
+      background: ctx.background === true,
+      signal: ctx.signal,
+    });
+    if (!decision.ok) return { ok: false, result: decision.result ?? "Вызов запрещён настройками." };
+  } catch {
+    // Fail-closed: если сам гейт не смог отработать, инструмент не исполняем.
+    return {
+      ok: false,
+      result:
+        `Не удалось проверить разрешения для «${name}» — вызов отклонён. ` +
+        `Сообщи пользователю: нужно открыть Настройки → Агент → Разрешения.`,
+    };
+  }
   // ── Approvals опасных команд (Hermes: approvals.mode) ──
   if (name === "run_command") {
     try {

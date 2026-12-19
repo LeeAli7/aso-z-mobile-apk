@@ -33,13 +33,25 @@ export const TOOLSETS: ToolsetDef[] = [
 ];
 
 async function loadOverrides(): Promise<Record<string, boolean>> {
+  // Ошибка чтения/парсинга/формы не должна выглядеть как «настроек нет»:
+  // иначе запись тумблера сотрёт остальные overrides, а UI покажет ложное состояние.
+  const raw = await AsyncStorage.getItem(KEY);
+  if (raw === null) return {};
+  let parsed: unknown;
   try {
-    const raw = await AsyncStorage.getItem(KEY);
-    const obj = JSON.parse(raw ?? "{}");
-    return obj && typeof obj === "object" ? (obj as Record<string, boolean>) : {};
+    parsed = JSON.parse(raw);
   } catch {
-    return {};
+    throw new Error("настройки тулсетов повреждены");
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("настройки тулсетов повреждены");
+  }
+  const out: Record<string, boolean> = {};
+  for (const [name, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof value !== "boolean") throw new Error("настройки тулсетов повреждены");
+    out[name] = value;
+  }
+  return out;
 }
 
 /** Включён ли тулсет (по умолчанию — defaultOn, если юзер не менял). */
@@ -51,10 +63,31 @@ export async function isToolsetEnabled(name: string): Promise<boolean> {
   return def.defaultOn;
 }
 
-export async function setToolsetEnabled(name: string, enabled: boolean): Promise<void> {
-  const overrides = await loadOverrides();
-  overrides[name] = enabled;
-  await AsyncStorage.setItem(KEY, JSON.stringify(overrides)).catch(() => {});
+/** Запись overrides сериализована: два быстрых переключения подряд не должны
+ *  читать один старый объект и затирать правку друг друга. */
+let writeChain: Promise<unknown> = Promise.resolve();
+function withToolsetWrite<T>(fn: () => Promise<T>): Promise<T> {
+  const run = writeChain.then(fn, fn);
+  writeChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+/** Включить/выключить тулсет. Ошибка записи пробрасывается в UI — не делаем
+ *  вид, что сохранили, если AsyncStorage не принял значение. */
+export function setToolsetEnabled(name: string, enabled: boolean): Promise<void> {
+  return withToolsetWrite(async () => {
+    const overrides = await loadOverrides();
+    overrides[name] = enabled;
+    await AsyncStorage.setItem(KEY, JSON.stringify(overrides));
+  });
+}
+
+/** Явный сброс повреждённых overrides из UI: удаляет ключ, все тулсеты
+ *  возвращаются к defaultOn. Ошибка удаления пробрасывается. */
+export function resetToolsetOverrides(): Promise<void> {
+  return withToolsetWrite(async () => {
+    await AsyncStorage.removeItem(KEY);
+  });
 }
 
 /** Состояние всех тулсетов для UI. */

@@ -26,7 +26,7 @@ import { fonts } from "../theme/tokens";
 import Toggle from "../design-system/components/Toggle";
 import { TextField, PrimaryButton } from "../components/ui";
 import { requestSync, pollSync, fetchProfile } from "../core/sync";
-import { saveAgentConfig } from "../core/agentConfig";
+import { saveAgentConfig, resetPermissions, loadPermissionsStrict, updatePermission, type PermissionKind, type PermissionMode, type ToolPermissions } from "../core/agentConfig";
 import { saveVoiceConfig, loadVoiceConfig, VoiceConfig } from "../core/voice";
 import { listTtsVoices, logAvailableVoices, speakText, ttsAvailable, TtsVoice } from "../core/tts";
 import { DEFAULT_SECURITY_CONFIG, loadSecurity, saveSecurity, SecurityConfig } from "../core/security";
@@ -35,7 +35,17 @@ import * as Clipboard from "expo-clipboard";
 import { dumpTrace } from "../core/trace";
 import { notifyEnabled, setNotifyEnabled, ensureNotifyPermission } from "../core/agentNotify";
 import { listSkills, viewSkill, saveSkill, deleteSkill } from "../core/skills";
-import { memorySnapshot, clearMemory } from "../core/memory";
+import {
+  clearMemory,
+  memoryEditorState,
+  addMemoryEntry,
+  updateMemoryEntry,
+  removeMemoryEntry,
+  type MemoryEntry,
+  type MemoryTarget,
+  type MemoryUsage,
+} from "../core/memory";
+import { listToolsets, setToolsetEnabled, resetToolsetOverrides } from "../core/toolsets";
 import { runCurator } from "../core/selfImprove";
 import { confirmDangerous } from "../core/confirm";
 import { config, setApiBase } from "../core/env";
@@ -222,15 +232,68 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
   }, []);
 
   // ── Память и навыки: переехали из отдельного AgentSettings.
-  const [memoryText, setMemoryText] = useState("");
+  const [mem, setMem] = useState<{ user: MemoryEntry[]; memory: MemoryEntry[] }>({ user: [], memory: [] });
+  const [memUse, setMemUse] = useState<{ user: MemoryUsage; memory: MemoryUsage }>({
+    user: { used: 0, limit: 4000, count: 0 },
+    memory: { used: 0, limit: 8000, count: 0 },
+  });
+  const [memLoaded, setMemLoaded] = useState(false);
+  const [memFailed, setMemFailed] = useState(false);
+  const [memBusy, setMemBusy] = useState(false);
+  const memBusyRef = useRef(false);
+  // Редактор: id=null — новая запись. Одна форма на оба хранилища.
+  const [memEdit, setMemEdit] = useState<{ target: MemoryTarget; id: string | null; text: string } | null>(null);
   const [skills, setSkills] = useState<{ name: string; description: string }[]>([]);
   const [skillBody, setSkillBody] = useState<string | null>(null);
   const [skillDraft, setSkillDraft] = useState({ name: "", description: "", body: "" });
+  const [toolsets, setToolsets] = useState<{ name: string; description: string; enabled: boolean; tools: string[] }[]>([]);
+  const [toolsetsLoaded, setToolsetsLoaded] = useState(false);
+  const [toolsetsFailed, setToolsetsFailed] = useState(false);
+  const [toolsetsBusy, setToolsetsBusy] = useState(false);
+  const toolsetBusyRef = useRef(false);
+  const [perms, setPerms] = useState<ToolPermissions>({ terminal: "allow", files: "allow", network: "allow" });
+  const [permsLoaded, setPermsLoaded] = useState(false);
+  const [permsFailed, setPermsFailed] = useState(false);
+  const [permBusy, setPermBusy] = useState(false);
+  const permBusyRef = useRef(false);
+
+  const refreshMemory = useCallback(async () => {
+    try {
+      const snap = await memoryEditorState();
+      setMem({ user: snap.user, memory: snap.memory });
+      setMemUse(snap.use);
+      setMemFailed(false);
+    } catch {
+      setMemFailed(true);
+    } finally {
+      setMemLoaded(true);
+    }
+  }, []);
 
   const refreshAgent = useCallback(async () => {
-    setMemoryText((await memorySnapshot().catch(() => "")) || "Память пуста.");
-    setSkills(await listSkills().catch(() => []));
-  }, []);
+    const memTask = refreshMemory();
+    const [skillsRes, tsRes, permRes] = await Promise.allSettled([
+      listSkills(),
+      listToolsets(),
+      loadPermissionsStrict(),
+    ]);
+    if (skillsRes.status === "fulfilled") setSkills(skillsRes.value);
+    if (tsRes.status === "fulfilled") {
+      setToolsets(tsRes.value);
+      setToolsetsFailed(false);
+    } else {
+      setToolsetsFailed(true);
+    }
+    if (permRes.status === "fulfilled") {
+      setPerms(permRes.value);
+      setPermsFailed(false);
+    } else {
+      setPermsFailed(true);
+    }
+    setToolsetsLoaded(true);
+    setPermsLoaded(true);
+    await memTask;
+  }, [refreshMemory]);
 
   useFocusEffect(
     useCallback(() => {
@@ -239,19 +302,245 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
   );
 
   const handleClearMemory = useCallback(() => {
-    Alert.alert("Очистить память", "Удалить все факты о пользователе и заметки агента?", [
-      { text: "Отмена", style: "cancel" },
-      {
-        text: "Очистить",
-        style: "destructive",
-        onPress: async () => {
+    confirmDangerous(
+      "Очистить память",
+      "Удалить все факты о пользователе и заметки агента?",
+      async () => {
+        if (memBusyRef.current) return;
+        memBusyRef.current = true;
+        setMemBusy(true);
+        try {
           await clearMemory();
-          setMemoryText("Память пуста.");
+          setMemEdit(null);
+          await refreshMemory();
           showToast("ok", "Память очищена");
-        },
+        } catch {
+          showToast("err", "Не удалось очистить память");
+        } finally {
+          memBusyRef.current = false;
+          setMemBusy(false);
+        }
       },
-    ]);
+      "Очистить",
+    );
+  }, [refreshMemory]);
+
+  const saveMemEdit = useCallback(async () => {
+    if (!memEdit || memBusyRef.current) return;
+    const text = memEdit.text.trim();
+    if (!text) {
+      showToast("err", "Запись пустая");
+      return;
+    }
+    memBusyRef.current = true;
+    setMemBusy(true);
+    try {
+      const err = memEdit.id
+        ? await updateMemoryEntry(memEdit.target, memEdit.id, text)
+        : await addMemoryEntry(memEdit.target, text);
+      if (err) {
+        showToast("err", err.slice(0, 140));
+        return;
+      }
+      setMemEdit(null);
+      await refreshMemory();
+      showToast("ok", "Сохранено");
+    } catch {
+      showToast("err", "Не удалось сохранить запись");
+    } finally {
+      memBusyRef.current = false;
+      setMemBusy(false);
+    }
+  }, [memEdit, refreshMemory]);
+
+  const deleteMemEntry = useCallback(
+    (target: MemoryTarget, id: string) => {
+      confirmDangerous("Удалить запись?", "Она исчезнет из памяти агента безвозвратно.", async () => {
+        if (memBusyRef.current) return;
+        memBusyRef.current = true;
+        setMemBusy(true);
+        try {
+          const err = await removeMemoryEntry(target, id);
+          if (err) {
+            showToast("err", err.slice(0, 140));
+            return;
+          }
+          if (memEdit?.id === id) setMemEdit(null);
+          await refreshMemory();
+          showToast("ok", "Удалено");
+        } catch {
+          showToast("err", "Не удалось удалить запись");
+        } finally {
+          memBusyRef.current = false;
+          setMemBusy(false);
+        }
+      });
+    },
+    [memEdit, refreshMemory],
+  );
+
+  const setPermission = useCallback(async (kind: PermissionKind, mode: PermissionMode) => {
+    if (permBusyRef.current || perms[kind] === mode) return;
+    permBusyRef.current = true;
+    setPermBusy(true);
+    try {
+      const next = await updatePermission(kind, mode);
+      setPerms(next);
+      setPermsFailed(false);
+      showToast("ok", "Разрешение сохранено");
+    } catch {
+      showToast("err", "Разрешение не сохранено");
+    } finally {
+      permBusyRef.current = false;
+      setPermBusy(false);
+    }
+  }, [perms]);
+
+  const toggleToolset = useCallback(async (name: string, enabled: boolean) => {
+    if (toolsetBusyRef.current) return;
+    toolsetBusyRef.current = true;
+    setToolsetsBusy(true);
+    try {
+      await setToolsetEnabled(name, enabled);
+      setToolsets((prev) => prev.map((x) => (x.name === name ? { ...x, enabled } : x)));
+    } catch {
+      showToast("err", "Не удалось сохранить тулсет");
+    } finally {
+      toolsetBusyRef.current = false;
+      setToolsetsBusy(false);
+    }
   }, []);
+
+  // Восстановление из повреждённого хранилища: без этих действий экран
+  // ошибки становился тупиком (тумблеры и чипы не могут записать конфиг).
+  const handleResetPermissions = useCallback(() => {
+    confirmDangerous(
+      "Сбросить настройки агента?",
+      "Повреждённый конфиг будет заменён стандартным; разрешения инструментов станут «Разрешить» для терминала, файлов и сети.",
+      async () => {
+        if (permBusyRef.current) return;
+        permBusyRef.current = true;
+        setPermBusy(true);
+        try {
+          await resetPermissions();
+          await refreshAgent();
+          showToast("ok", "Настройки агента сброшены");
+        } catch {
+          showToast("err", "Не удалось сбросить настройки агента");
+        } finally {
+          permBusyRef.current = false;
+          setPermBusy(false);
+        }
+      },
+      "Сбросить",
+    );
+  }, [refreshAgent]);
+
+  const handleResetToolsets = useCallback(async () => {
+    if (toolsetBusyRef.current) return;
+    toolsetBusyRef.current = true;
+    setToolsetsBusy(true);
+    try {
+      await resetToolsetOverrides();
+      await refreshAgent();
+      showToast("ok", "Настройки тулсетов сброшены");
+    } catch {
+      showToast("err", "Не удалось сбросить настройки тулсетов");
+    } finally {
+      toolsetBusyRef.current = false;
+      setToolsetsBusy(false);
+    }
+  }, [refreshAgent]);
+
+  const renderMemorySection = (target: MemoryTarget, title: string, hint: string) => {
+    const entries = mem[target];
+    const use = memUse[target];
+    const editing = memEdit?.target === target;
+    return (
+      <View style={{ padding: 14, backgroundColor: theme.surface }}>
+        <View style={{ flexDirection: "row", alignItems: "baseline", marginBottom: 2 }}>
+          <Text style={{ color: theme.text, fontSize: 13.5, flex: 1 }}>{title}</Text>
+          <Text style={{ color: use.used > use.limit ? theme.danger : theme.dim, fontSize: 11, fontFamily: fonts.mono }}>
+            {!memLoaded ? "…" : memFailed ? "—" : `${use.used}/${use.limit} · ${use.count}`}
+          </Text>
+        </View>
+        <Text style={{ color: theme.dim, fontSize: 11.5, lineHeight: 17, marginBottom: 8 }}>{hint}</Text>
+        {!memLoaded ? (
+          <Text style={{ color: theme.mute, fontSize: 12.5, marginBottom: 6 }}>Загрузка…</Text>
+        ) : memFailed ? (
+          <Text style={{ color: theme.danger, fontSize: 12.5, lineHeight: 18, marginBottom: 6 }}>
+            Не удалось прочитать память — хранилище недоступно или данные повреждены.
+          </Text>
+        ) : (
+          <>
+            {entries.length === 0 ? (
+              <Text style={{ color: theme.mute, fontSize: 12.5, marginBottom: 6 }}>Пусто.</Text>
+            ) : (
+              entries.map((e) => (
+                <Pressable
+                  key={e.id}
+                  disabled={memBusy}
+                  onPress={() => {
+                    if (memBusyRef.current) return;
+                    setMemEdit({ target, id: e.id, text: e.text });
+                  }}
+                  accessibilityRole="button"
+                  accessibilityHint="Нажми, чтобы изменить запись"
+                  android_ripple={{ color: theme.ripple }}
+                  style={({ pressed }) => ({
+                    paddingVertical: 8,
+                    paddingHorizontal: 10,
+                    minHeight: 44,
+                    marginBottom: 4,
+                    borderRadius: 10,
+                    backgroundColor: memEdit?.id === e.id ? theme.surface2 : "transparent",
+                    opacity: pressed ? 0.8 : 1,
+                  })}
+                >
+                  <Text style={{ color: theme.text, fontSize: 12.5, lineHeight: 18 }} numberOfLines={4}>
+                    {e.text}
+                  </Text>
+                </Pressable>
+              ))
+            )}
+            {editing ? (
+              <View style={{ marginTop: 6 }}>
+                <TextInput
+                  value={memEdit.text}
+                  onChangeText={(v) => setMemEdit({ ...memEdit, text: v })}
+                  placeholder={target === "user" ? "факт о пользователе" : "заметка или конвенция"}
+                  placeholderTextColor={theme.mute}
+                  editable={!memBusy}
+                  multiline
+                  autoFocus
+                  style={[inputStyle(theme), { minHeight: 74, textAlignVertical: "top" }]}
+                />
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+                  <Button title="Сохранить" variant="primary" loading={memBusy} onPress={() => void saveMemEdit()} />
+                  {memEdit.id && (
+                    <Button
+                      title="Удалить"
+                      variant="danger"
+                      disabled={memBusy}
+                      onPress={() => deleteMemEntry(target, memEdit.id!)}
+                    />
+                  )}
+                  <Button title="Отмена" variant="ghost" disabled={memBusy} onPress={() => setMemEdit(null)} />
+                </View>
+              </View>
+            ) : (
+              <Button
+                title="Добавить запись"
+                variant="ghost"
+                disabled={memBusy}
+                onPress={() => setMemEdit({ target, id: null, text: "" })}
+              />
+            )}
+          </>
+        )}
+      </View>
+    );
+  };
 
   const handleSaveSkill = useCallback(async () => {
     if (!skillDraft.name.trim() || !skillDraft.body.trim()) {
@@ -300,10 +589,15 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
     void savePref(name, value);
     // единый стор агента: зеркалим в agentConfig, иначе значение живёт
     // только в legacy-ключе, а движок читает JSON и переключатель «не работает»
-    if (name === "approvals") void saveAgentConfig({ approvalsMode: value as any });
-    else if (name === "compression") void saveAgentConfig({ compressionEnabled: value !== "0" });
-    else if (name === "memoryEnabled") void saveAgentConfig({ memoryEnabled: value !== "0" });
-    else if (name === "delegationMax") void saveAgentConfig({ maxConcurrentChildren: parseInt(value, 10) || 2 });
+    const save = (patch: Parameters<typeof saveAgentConfig>[0]) => {
+      void saveAgentConfig(patch).catch(() => {
+        showToast("err", "Настройка не сохранена: конфиг агента повреждён или хранилище недоступно");
+      });
+    };
+    if (name === "approvals") save({ approvalsMode: value as any });
+    else if (name === "compression") save({ compressionEnabled: value !== "0" });
+    else if (name === "memoryEnabled") save({ memoryEnabled: value !== "0" });
+    else if (name === "delegationMax") save({ maxConcurrentChildren: parseInt(value, 10) || 2 });
     else if (name === "redactSecrets") void saveSecurity({ redactSecrets: value === "1" });
   }, []);
 
@@ -518,6 +812,63 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
               </View>
             </View>
             <DeptDivider theme={theme} />
+            {/* Разрешения по типам: терминал / файлы / сеть. */}
+            <View style={{ padding: 14, backgroundColor: theme.surface }}>
+              <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 4 }}>Разрешения инструментов</Text>
+              <Text style={{ color: theme.dim, fontSize: 11.5, lineHeight: 17, marginBottom: 10 }}>
+                allow — выполнять сразу, ask — спрашивать перед каждым вызовом, deny — запретить.
+                Команда терминала может читать файлы и ходить в сеть, поэтому для неё действуют все три разрешения.
+              </Text>
+              {!permsLoaded ? (
+                <Text style={{ color: theme.mute, fontSize: 12 }}>Загрузка…</Text>
+              ) : permsFailed ? (
+                <>
+                  <Text style={{ color: theme.danger, fontSize: 12.5, lineHeight: 18, marginBottom: 10 }}>
+                    Не удалось прочитать разрешения — конфиг агента повреждён или хранилище недоступно.
+                  </Text>
+                  <Button
+                    title="Сбросить настройки агента"
+                    variant="secondary"
+                    loading={permBusy}
+                    disabled={permBusy}
+                    onPress={handleResetPermissions}
+                  />
+                </>
+              ) : (
+                <>
+                  {([
+                    ["terminal", "Терминал", "run_command"],
+                    ["files", "Файлы", "чтение / запись / список"],
+                    ["network", "Сеть", "поиск, погода, MCP"],
+                  ] as [PermissionKind, string, string][]).map(([kind, label, sub]) => (
+                    <View key={kind} style={{ marginBottom: 10 }}>
+                      <View style={{ flexDirection: "row", alignItems: "baseline", marginBottom: 5 }}>
+                        <Text style={{ color: theme.text, fontSize: 13, flex: 1 }}>{label}</Text>
+                        <Text style={{ color: theme.mute, fontSize: 10.5 }}>{sub}</Text>
+                      </View>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                        {([
+                          ["allow", "Разрешить"],
+                          ["ask", "Спрашивать"],
+                          ["deny", "Запретить"],
+                        ] as [PermissionMode, string][]).map(([mode, text]) => (
+                          <Chip
+                            key={mode}
+                            label={text}
+                            accessibilityLabel={`${label}: ${text}`}
+                            active={perms[kind] === mode}
+                            disabled={permBusy}
+                            onPress={() => void setPermission(kind, mode)}
+                          />
+                        ))}
+                      </View>
+                    </View>
+                  ))}
+                  {permBusy && <Text style={{ color: theme.mute, fontSize: 11.5 }}>Сохранение…</Text>}
+                </>
+              )}
+            </View>
+            <DeptDivider theme={theme} />
             <View style={{ paddingHorizontal: 14, paddingVertical: 10, backgroundColor: theme.surface, flexDirection: "row", alignItems: "center" }}>
               <Text style={{ color: theme.text, fontSize: 13.5, flex: 1 }}>{t("compression")}</Text>
               <Toggle
@@ -637,6 +988,55 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
                 ))}
               </View>
             </View>
+            <DeptDivider theme={theme} />
+            <View style={{ padding: 14, backgroundColor: theme.surface }}>
+              <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 4 }}>Тулсеты</Text>
+              <Text style={{ color: theme.dim, fontSize: 11.5, lineHeight: 17, marginBottom: 6 }}>
+                Выключенный набор модели не отдаётся. Изменения — со следующего хода.
+              </Text>
+              {!toolsetsLoaded ? (
+                <Text style={{ color: theme.mute, fontSize: 12 }}>Загрузка…</Text>
+              ) : toolsetsFailed ? (
+                <>
+                  <Text style={{ color: theme.danger, fontSize: 12.5, lineHeight: 18, marginBottom: 10 }}>
+                    Не удалось загрузить список тулсетов: настройки повреждены или хранилище недоступно.
+                  </Text>
+                  <Button
+                    title="Сбросить настройки тулсетов"
+                    variant="secondary"
+                    loading={toolsetsBusy}
+                    disabled={toolsetsBusy}
+                    onPress={() => void handleResetToolsets()}
+                  />
+                </>
+              ) : toolsets.length === 0 ? (
+                <Text style={{ color: theme.mute, fontSize: 12 }}>Нет доступных тулсетов.</Text>
+              ) : (
+                toolsets.map((ts, i) => (
+                  <View key={ts.name}>
+                    {i > 0 && <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 2 }} />}
+                    <View style={{ flexDirection: "row", alignItems: "center", paddingVertical: 8 }}>
+                      <View style={{ flex: 1, paddingRight: 10 }}>
+                        <Text style={{ color: theme.text, fontSize: 13, fontFamily: fonts.mono }}>{ts.name}</Text>
+                        <Text style={{ color: theme.dim, fontSize: 11.5, marginTop: 1 }} numberOfLines={2}>
+                          {ts.description}
+                        </Text>
+                      </View>
+                      <Toggle
+                        value={ts.enabled}
+                        onChange={(v) => void toggleToolset(ts.name, v)}
+                        theme={theme}
+                        disabled={toolsetsBusy}
+                        accessibilityLabel={`Тулсет ${ts.name}: ${ts.description}`}
+                      />
+                    </View>
+                  </View>
+                ))
+              )}
+              {toolsetsBusy && (
+                <Text style={{ color: theme.mute, fontSize: 11.5, marginTop: 4 }}>Сохранение…</Text>
+              )}
+            </View>
           </View>
         )}
 
@@ -722,15 +1122,36 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
         {dept === "memory" && (
           <View style={{ borderRadius: 20, borderWidth: 1, borderColor: theme.border, overflow: "hidden" }}>
             <View style={{ padding: 14, backgroundColor: theme.surface }}>
-              <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 6 }}>Что агент помнит</Text>
-              <Text style={{ color: theme.dim, fontSize: 12, lineHeight: 18, marginBottom: 10 }}>{memoryText.slice(0, 1200)}</Text>
-              <Button title="Очистить память" variant="danger" onPress={handleClearMemory} />
+              <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 4 }}>Что агент помнит</Text>
+              <Text style={{ color: theme.dim, fontSize: 11.5, lineHeight: 17, marginBottom: 2 }}>
+                Два хранилища как в Hermes. Нажми на запись, чтобы изменить; счётчик — те же
+                лимиты, что у агента. Переполнение не вытесняет старое: запись просто не сохранится.
+              </Text>
+              <Text style={{ color: theme.mute, fontSize: 11, fontFamily: fonts.mono }}>
+                {!memLoaded
+                  ? "загрузка…"
+                  : memFailed
+                    ? "счётчик недоступен"
+                    : `всего ${memUse.user.used + memUse.memory.used}/${memUse.user.limit + memUse.memory.limit} симв.`}
+              </Text>
+            </View>
+            <DeptDivider theme={theme} />
+            {renderMemorySection("user", "USER · факты о пользователе", "Имя, роль, предпочтения, жёсткие правила.")}
+            <DeptDivider theme={theme} />
+            {renderMemorySection("memory", "MEMORY · заметки агента", "Окружение, конвенции, уроки прошлых сессий.")}
+            <DeptDivider theme={theme} />
+            <View style={{ padding: 14, backgroundColor: theme.surface }}>
+              <Button title="Очистить память" variant="danger" disabled={memBusy || !memLoaded} onPress={handleClearMemory} />
             </View>
             <DeptDivider theme={theme} />
             <View style={{ paddingHorizontal: 14, paddingVertical: 10, backgroundColor: theme.surface, flexDirection: "row", alignItems: "center" }}>
               <View style={{ flex: 1, paddingRight: 10 }}>
                 <Text style={{ color: theme.text, fontSize: 13.5 }}>{t("memory_enabled")}</Text>
-                <Text style={{ color: theme.dim, fontSize: 11.5, marginTop: 2 }}>Выключено — агент не подмешивает память в контекст</Text>
+                <Text style={{ color: theme.dim, fontSize: 11.5, marginTop: 2 }}>
+                  {prefs.memoryEnabled === "1"
+                    ? "Включено — агент подмешивает память в контекст"
+                    : "Выключено — агент не подмешивает память в контекст"}
+                </Text>
               </View>
               <Toggle
                 value={prefs.memoryEnabled === "1"}

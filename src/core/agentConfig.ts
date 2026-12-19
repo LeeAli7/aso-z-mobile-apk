@@ -9,6 +9,15 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export type ApprovalsMode = "smart" | "manual" | "off";
 
+/** Разрешение на категорию инструментов (Hermes: approvals по типам). */
+export type PermissionMode = "allow" | "ask" | "deny";
+export type PermissionKind = "terminal" | "files" | "network";
+export interface ToolPermissions {
+  terminal: PermissionMode;
+  files: PermissionMode;
+  network: PermissionMode;
+}
+
 export interface AgentConfig {
   /** Лимит ходов агента (Hermes: agent.max_turns = 90). */
   maxTurns: number;
@@ -16,6 +25,8 @@ export interface AgentConfig {
   approvalsMode: ApprovalsMode;
   /** Таймаут подтверждения, сек (Hermes: approvals.timeout). */
   approvalsTimeoutSec: number;
+  /** Разрешения по типам инструментов: терминал / файлы / сеть. */
+  permissions: ToolPermissions;
   /** Сжатие контекста (Hermes: compression.enabled/threshold). */
   compressionEnabled: boolean;
   compressionThreshold: number;
@@ -43,6 +54,7 @@ export const DEFAULT_AGENT_CONFIG: AgentConfig = {
   maxTurns: 30,
   approvalsMode: "smart",
   approvalsTimeoutSec: 120,
+  permissions: { terminal: "allow", files: "allow", network: "allow" },
   compressionEnabled: true,
   compressionThreshold: 0.5,
   memoryEnabled: true,
@@ -50,6 +62,64 @@ export const DEFAULT_AGENT_CONFIG: AgentConfig = {
   maxConcurrentChildren: 2,
   curatorEnabled: true,
 };
+
+const MODES: PermissionMode[] = ["allow", "ask", "deny"];
+
+/** Старые конфиги не знают permissions; мусор из JSON не должен ломать гейт. */
+function normalizePermissions(raw: unknown): ToolPermissions {
+  const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const pick = (k: PermissionKind): PermissionMode =>
+    MODES.includes(src[k] as PermissionMode) ? (src[k] as PermissionMode) : DEFAULT_AGENT_CONFIG.permissions[k];
+  return { terminal: pick("terminal"), files: pick("files"), network: pick("network") };
+}
+
+/** Очередь записей: read-modify-write одного ключа нельзя вести параллельно,
+ *  иначе второй вызов перезапишет первый (например два быстрых тапа по чипам). */
+let writeChain: Promise<unknown> = Promise.resolve();
+function withAgentWrite<T>(fn: () => Promise<T>): Promise<T> {
+  const run = writeChain.then(fn, fn);
+  writeChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+/** Строгая проверка прав для гейта: отсутствие ключа = дефолт, а сбой чтения
+ *  или повреждённый JSON — ошибка, а не тихий fail-open в «всё разрешено». */
+export async function loadPermissionsStrict(): Promise<ToolPermissions> {
+  const raw = await AsyncStorage.getItem(KEY);
+  if (raw === null) return { ...DEFAULT_AGENT_CONFIG.permissions };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("конфиг агента повреждён");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("конфиг агента повреждён");
+  }
+  const src = parsed as Record<string, unknown>;
+  const p = src.permissions;
+  if (p !== undefined) {
+    if (!p || typeof p !== "object" || Array.isArray(p)) throw new Error("разрешения повреждены");
+    for (const k of ["terminal", "files", "network"] as const) {
+      if (k in (p as Record<string, unknown>) && !MODES.includes((p as Record<string, unknown>)[k] as PermissionMode)) {
+        throw new Error("разрешения повреждены");
+      }
+    }
+  }
+  return normalizePermissions(p);
+}
+
+async function mirrorLegacy(next: AgentConfig): Promise<void> {
+  try {
+    await Promise.all([
+      AsyncStorage.setItem(LEGACY_KEYS.maxTurns, String(next.maxTurns)),
+      AsyncStorage.setItem(LEGACY_KEYS.approvals, next.approvalsMode),
+      AsyncStorage.setItem(LEGACY_KEYS.compression, next.compressionEnabled ? "1" : "0"),
+      AsyncStorage.setItem(LEGACY_KEYS.memoryEnabled, next.memoryEnabled ? "1" : "0"),
+      AsyncStorage.setItem(LEGACY_KEYS.delegationMax, String(next.maxConcurrentChildren)),
+    ]);
+  } catch {}
+}
 
 export async function loadAgentConfig(): Promise<AgentConfig> {
   try {
@@ -76,34 +146,66 @@ export async function loadAgentConfig(): Promise<AgentConfig> {
         if (dm !== null && !Number.isNaN(parseInt(dm, 10))) base.maxConcurrentChildren = parseInt(dm, 10);
       } catch {}
     }
+    base.permissions = normalizePermissions(base.permissions);
     return base;
   } catch {
     return { ...DEFAULT_AGENT_CONFIG };
   }
 }
 
-export async function saveAgentConfig(patch: Partial<AgentConfig>): Promise<AgentConfig> {
-  const cur = await loadAgentConfig();
-  const next: AgentConfig = { ...cur, ...patch };
-  // clamp
-  if (next.maxTurns < 1) next.maxTurns = 1;
-  if (next.maxTurns > 500) next.maxTurns = 500;
-  if (next.maxConcurrentChildren < 1) next.maxConcurrentChildren = 1;
-  if (next.maxConcurrentChildren > 6) next.maxConcurrentChildren = 6;
-  if (next.compressionThreshold < 0.1) next.compressionThreshold = 0.1;
-  if (next.compressionThreshold > 0.95) next.compressionThreshold = 0.95;
-  try {
+export function saveAgentConfig(patch: Partial<AgentConfig>): Promise<AgentConfig> {
+  return withAgentWrite(async () => {
+    // Не перезаписываем повреждённые разрешения дефолтами allow при правке
+    // несвязанной настройки: сначала строгая проверка, ошибка — наверх.
+    await loadPermissionsStrict();
+    const cur = await loadAgentConfig();
+    const next: AgentConfig = { ...cur, ...patch };
+    // clamp
+    if (next.maxTurns < 1) next.maxTurns = 1;
+    if (next.maxTurns > 500) next.maxTurns = 500;
+    if (next.maxConcurrentChildren < 1) next.maxConcurrentChildren = 1;
+    if (next.maxConcurrentChildren > 6) next.maxConcurrentChildren = 6;
+    if (next.compressionThreshold < 0.1) next.compressionThreshold = 0.1;
+    if (next.compressionThreshold > 0.95) next.compressionThreshold = 0.95;
+    next.permissions = normalizePermissions(next.permissions);
+    // Ошибка записи должна дойти до вызывающего кода (UI не показывает успех).
     await AsyncStorage.setItem(KEY, JSON.stringify(next));
-  } catch {}
-  // Фаза 1: зеркалим в legacy-ключи — UI, читающий их напрямую, видит то же.
-  try {
-    await Promise.all([
-      AsyncStorage.setItem(LEGACY_KEYS.maxTurns, String(next.maxTurns)),
-      AsyncStorage.setItem(LEGACY_KEYS.approvals, next.approvalsMode),
-      AsyncStorage.setItem(LEGACY_KEYS.compression, next.compressionEnabled ? "1" : "0"),
-      AsyncStorage.setItem(LEGACY_KEYS.memoryEnabled, next.memoryEnabled ? "1" : "0"),
-      AsyncStorage.setItem(LEGACY_KEYS.delegationMax, String(next.maxConcurrentChildren)),
-    ]);
-  } catch {}
-  return next;
+    // Фаза 1: зеркалим в legacy-ключи — UI, читающий их напрямую, видит то же.
+    await mirrorLegacy(next);
+    return next;
+  });
+}
+
+/** Явный сброс повреждённых разрешений из UI. Это осознанное действие
+ *  пользователя, поэтому дефолты (all allow) записываются под очередью;
+ *  если повреждён весь JSON, конфиг целиком станет дефолтным. */
+export function resetPermissions(): Promise<ToolPermissions> {
+  return withAgentWrite(async () => {
+    const cur = await loadAgentConfig();
+    const next: AgentConfig = {
+      ...cur,
+      permissions: { ...DEFAULT_AGENT_CONFIG.permissions },
+    };
+    await AsyncStorage.setItem(KEY, JSON.stringify(next));
+    await mirrorLegacy(next);
+    return next.permissions;
+  });
+}
+
+/** Атомарно поменять ОДНУ категорию прав: читаем актуальный конфиг под
+ *  очередью и сливаем только её. Ошибка записи пробрасывается, чтобы UI
+ *  не показывал «сохранено» при реально несохранённом разрешении. */
+export function updatePermission(kind: PermissionKind, mode: PermissionMode): Promise<ToolPermissions> {
+  return withAgentWrite(async () => {
+    // Строгая валидация: не перезаписываем повреждённый конфиг дефолтами.
+    await loadPermissionsStrict();
+    const cur = await loadAgentConfig();
+    const next: AgentConfig = {
+      ...cur,
+      permissions: { ...cur.permissions, [kind]: mode },
+    };
+    await AsyncStorage.setItem(KEY, JSON.stringify(next));
+    await mirrorLegacy(next);
+    return next.permissions;
+  });
 }

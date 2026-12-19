@@ -36,6 +36,16 @@ const KEYS = {
 // несколько записей, а вытеснение мы убрали — писа́ть становилось некуда.
 const CHAR_LIMIT = { user: 4000, memory: 8000 } as const;
 
+/** Все изменения памяти (тул агента, редактор, очистка) идут по очереди:
+ *  иначе два read-modify-write теряют правку друг друга или воскрешают записи
+ *  после «Очистить память». */
+let memChain: Promise<unknown> = Promise.resolve();
+function withMemLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = memChain.then(fn, fn);
+  memChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
 function genId(): string {
   return "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
@@ -62,10 +72,12 @@ export function migrateLegacyMemoryArray(entries: MemoryEntry[]): boolean {
 }
 
 /** Прогнать миграцию на старте приложения; ошибки хранилища не роняют запуск. */
-export async function migrateLegacyMemory(): Promise<void> {
-  try {
-    await load("memory");
-  } catch {}
+export function migrateLegacyMemory(): Promise<void> {
+  return withMemLock(async () => {
+    try {
+      await load("memory");
+    } catch {}
+  });
 }
 
 async function load(target: MemoryTarget): Promise<MemoryEntry[]> {
@@ -175,11 +187,16 @@ export interface MemoryOp {
   old_text?: string;
 }
 
+/** Сериализовать весь набор операций тула как одну транзакцию. */
+export function runMemoryOps(ops: MemoryOp[]): Promise<string> {
+  return withMemLock(() => runMemoryOpsUnlocked(ops));
+}
+
 /**
  * Выполнить операции с памятью (тул агента).
  * Возвращает строку-отчёт для модели.
  */
-export async function runMemoryOps(ops: MemoryOp[]): Promise<string> {
+async function runMemoryOpsUnlocked(ops: MemoryOp[]): Promise<string> {
   if (!Array.isArray(ops) || ops.length === 0) {
     return (
       "ошибка: не передано ни одной операции. Формат: " +
@@ -298,10 +315,105 @@ export async function runMemoryOps(ops: MemoryOp[]): Promise<string> {
   return `${reports.join("; ")}. Всего в памяти: ${total}/${limit} симв.`;
 }
 
-/** Удалить память (очистка в настройках). */
-export async function clearMemory(): Promise<void> {
-  await AsyncStorage.removeItem(KEYS.user);
-  await AsyncStorage.removeItem(KEYS.memory);
+/** Удалить память (очистка в настройках). Идёт через ту же блокировку, что и
+ *  записи: незавершённая операция агента не воскресит удалённые записи. */
+export function clearMemory(): Promise<void> {
+  return withMemLock(async () => {
+    await AsyncStorage.removeItem(KEYS.user);
+    await AsyncStorage.removeItem(KEYS.memory);
+  });
+}
+
+/* ── Редактор памяти в настройках ─────────────────────────────────────────
+ * UI не должен знать про AsyncStorage и формат записей. Эти функции — единственный
+ * путь правки из настроек; лимиты и подсчёт символов те же, что у агентского
+ * тула `memory`, иначе счётчик в UI врал бы.
+ */
+
+export interface MemoryUsage {
+  used: number;
+  limit: number;
+  count: number;
+}
+
+/** Чтение для редактора: ошибка хранилища/битый JSON — исключение, а не
+ *  молчаливое «пусто», иначе UI показывал бы ложное состояние. */
+async function loadStrict(target: MemoryTarget): Promise<MemoryEntry[]> {
+  const raw = await AsyncStorage.getItem(KEYS[target]);
+  if (raw === null) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("Память повреждена");
+  }
+  if (!Array.isArray(parsed)) throw new Error("Память повреждена");
+  const arr = parsed as MemoryEntry[];
+  if (arr.some((e) => !e || typeof e.id !== "string" || typeof e.text !== "string")) {
+    throw new Error("Память повреждена");
+  }
+  if (target === "memory" && migrateLegacyMemoryArray(arr)) {
+    await AsyncStorage.setItem(KEYS[target], JSON.stringify(arr)).catch(() => {});
+  }
+  return arr;
+}
+
+function usageOf(target: MemoryTarget, entries: MemoryEntry[]): MemoryUsage {
+  return { used: sizeOf(entries), limit: CHAR_LIMIT[target], count: entries.length };
+}
+
+export interface MemoryEditorState {
+  user: MemoryEntry[];
+  memory: MemoryEntry[];
+  use: { user: MemoryUsage; memory: MemoryUsage };
+}
+
+/** Атомарный снимок для экрана: записи и счётчики из одного чтения. */
+export async function memoryEditorState(): Promise<MemoryEditorState> {
+  const [user, memory] = await Promise.all([loadStrict("user"), loadStrict("memory")]);
+  return {
+    user,
+    memory,
+    use: { user: usageOf("user", user), memory: usageOf("memory", memory) },
+  };
+}
+
+/** Добавить запись из редактора. Возвращает null или текст ошибки. */
+export function addMemoryEntry(target: MemoryTarget, content: string): Promise<string | null> {
+  return withMemLock(async () => {
+    const text = norm(content);
+    if (!text) return "Запись пустая";
+    const entries = await loadStrict(target).catch(() => null);
+    if (!entries) return "Память повреждена — запись не сохранена";
+    const next = [...entries, { id: genId(), text, createdAt: Date.now(), updatedAt: Date.now() }];
+    return save(target, next);
+  });
+}
+
+/** Изменить запись по id. Возвращает null или текст ошибки. */
+export function updateMemoryEntry(target: MemoryTarget, id: string, content: string): Promise<string | null> {
+  return withMemLock(async () => {
+    const text = norm(content);
+    if (!text) return "Запись пустая";
+    const entries = await loadStrict(target).catch(() => null);
+    if (!entries) return "Память повреждена — запись не изменена";
+    const idx = entries.findIndex((e) => e.id === id);
+    if (idx < 0) return "Запись не найдена — обнови список";
+    const next = [...entries];
+    next[idx] = { ...entries[idx], text, updatedAt: Date.now() };
+    return save(target, next);
+  });
+}
+
+/** Удалить запись по id. Возвращает null или текст ошибки. */
+export function removeMemoryEntry(target: MemoryTarget, id: string): Promise<string | null> {
+  return withMemLock(async () => {
+    const entries = await loadStrict(target).catch(() => null);
+    if (!entries) return "Память повреждена — запись не удалена";
+    const next = entries.filter((e) => e.id !== id);
+    if (next.length === entries.length) return "Запись не найдена — обнови список";
+    return save(target, next);
+  });
 }
 
 export { CHAR_LIMIT };
