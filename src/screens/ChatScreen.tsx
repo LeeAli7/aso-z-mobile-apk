@@ -86,6 +86,7 @@ import { getToolDefs, getToolDefsGated } from "../core/tools";
 import { registerBg, unregisterBg } from "../core/background";
 import { claimDueJobs, setJobResult } from "../core/cron";
 import { clearApprovalRefusal, getApprovalRefusal } from "../core/permissions";
+import { getPendingApproval, subscribeApprovals } from "../core/approvals";
 import { runSelfReview } from "../core/selfImprove";
 import { ensureServiceIdle, ensureBatteryExemption, serviceDiagnostics, serviceLine, wake } from "../core/keepAlive";
 import { BgIndicator } from "../components/BgTasksSheet";
@@ -1329,6 +1330,21 @@ const cornerStyle = useAnimatedStyle(() => ({
     if (shownRetry) stickBottom(true);
   }, [shownRetry]);
 
+  // Запрос разрешения — часть ленты, а не плавающее окно. Если человек читал
+  // историю выше, карточка в футере иначе оказалась бы вне экрана и выглядела
+  // бы как «запрос не пришёл». При появлении/возврате в сессию показываем её.
+  const activeApprovalId = useSyncExternalStore(
+    subscribeApprovals,
+    () => {
+      const sid = state.activeSessionId;
+      return sid ? getPendingApproval(sid)?.id ?? "" : "";
+    },
+    () => "",
+  );
+  useEffect(() => {
+    if (activeApprovalId) stickBottom(true);
+  }, [activeApprovalId, active?.id]);
+
   // модель ещё не выдала ни одного токена — вместо пустого пузыря показываем
   // пульс капсулы; как только пошёл текст, индикатор исчезает
   // пока модель не выдала текст — знак ждёт слева под последним блоком
@@ -1390,8 +1406,17 @@ const cornerStyle = useAnimatedStyle(() => ({
     const reap = () => {
       const now = Date.now();
       for (const run of listSessionRuns()) {
-        if (!isSessionRunStale(run, now, STREAM_STALE_MS)) continue;
         const sid = run.sessionId;
+        // Ожидание решения человека — законное состояние хода, а не «тишина
+        // провайдера». Иначе сторож 180 с обрывал ход с approve-таймаутом
+        // 300 с и показывал «соединение оборвалось» вместо карточки.
+        // Держим heartbeat, пока запрос ждёт; после ответа onToolResult/onToken
+        // сразу ставят свежий beat.
+        if (getPendingApproval(sid)) {
+          beatSessionRun(sid);
+          continue;
+        }
+        if (!isSessionRunStale(run, now, STREAM_STALE_MS)) continue;
         stallReasonRef.current[sid] = t("stalled_error");
         stoppedRunIdsRef.current.add(run.runId);
         stopSessionRun(sid);
@@ -2398,6 +2423,7 @@ const cornerStyle = useAnimatedStyle(() => ({
               createdAt: Date.now(),
               updatedAt: Date.now(),
               cron: true,
+              cronJobId: job.id,
               // Имя крона задано явно — автонейм при открытии не должен его затирать.
               titleEdited: true,
             },

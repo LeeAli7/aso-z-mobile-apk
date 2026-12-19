@@ -248,11 +248,13 @@ export async function checkToolPermission(
     return { ok: false, result: msg };
   }
 
-  let timeoutSec = 120;
+  let timeoutSec = 300;
   try {
     const cfg = await loadAgentConfig();
     if (Number.isFinite(cfg.approvalsTimeoutSec)) timeoutSec = cfg.approvalsTimeoutSec;
   } catch {}
+  // Hermes: approvals.timeout по умолчанию 300 с, ожидание всегда конечно;
+  // 10…600 с — безопасный предел, чтобы забытый вопрос не висел вечно.
   timeoutSec = Math.max(10, Math.min(600, timeoutSec));
 
   const verdict = await showApproval({

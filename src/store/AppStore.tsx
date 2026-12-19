@@ -19,6 +19,12 @@ import { Lang } from "../i18n";
 import { ModelInfo, loadModels, ChatMessage } from "../core/gateway";
 import { listCustomProviders, providersToModels } from "../core/providers";
 import { recoverOnLoad } from "../core/recover";
+import {
+  clearStaleApprovals,
+  closeInterruptedApprovals,
+  startApprovalPersistence,
+  takeStaleApprovals,
+} from "../core/approvalStore";
 import { loadApiBase } from "../core/env";
 
 /* ── Types ─────────────────────────────────────────────── */
@@ -67,6 +73,8 @@ export interface Session {
   projectId?: string | null;
   /** Сессия создана автозадачей (крон): живёт в отдельном разделе панели. */
   cron?: boolean;
+  /** Какой автозадаче принадлежит крон-сессия — для записи причины отказа. */
+  cronJobId?: string;
   /** Закреплена наверху списка (долгое нажатие → «Прикрепить»). */
   pinned?: boolean;
   /** Название дала модель по теме разговора — повторно не генерируем. */
@@ -356,6 +364,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (defModelRaw) dispatch({ type: "SET_DEFAULT_MODEL", modelId: defModelRaw });
         dispatch({ type: "SET_TOKEN", token: tok });
         dispatch({ type: "SET_DEVICE", deviceId: dev || genDeviceId() });
+        // Снимок подтверждений, ждавших на момент смерти процесса: читаем и
+        // очищаем ДО запуска зеркалирования, иначе пустая очередь перетрёт его.
+        const staleApprovals = await takeStaleApprovals().catch(() => []);
         if (sessRaw) {
           try {
             const sessions = JSON.parse(sessRaw) as Session[];
@@ -375,14 +386,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 // ошибки и без кнопки, «задача не идёт, тишина».
                 recoverOnLoad(s.messages, s.updatedAt ?? s.createdAt ?? 0);
               }
+              // Ход, ждавший подтверждения: закрываем с понятной причиной, не
+              // возобновляем сам (инструмент не выполнялся) и пишем отказ крону.
+              const recovered = closeInterruptedApprovals(
+                sessions as any,
+                staleApprovals,
+                lg === "en" ? "en" : "ru",
+              );
               dispatch({ type: "SET_SESSIONS", sessions });
               const savedActive = activeRaw && sessions.some((s) => s.id === activeRaw)
                 ? activeRaw
                 : (sessions[0]?.id ?? null);
               dispatch({ type: "SET_ACTIVE", sessionId: savedActive });
+              if (recovered.cronResults.length) {
+                const { setJobResult } = await import("../core/cron");
+                for (const r of recovered.cronResults) {
+                  await setJobResult(r.jobId, r.result).catch(() => {});
+                }
+              }
+              if (recovered.changed) {
+                await AsyncStorage.setItem(KEYS.sessions, JSON.stringify(sessions.slice(0, 200))).catch(() => {});
+              }
             }
           } catch {}
         }
+        // Снимок снимаем только после сохранения восстановленных сессий;
+        // при падении между чтением и записью восстановление повторится.
+        await clearStaleApprovals();
       } catch {}
       dispatch({ type: "SET_MODELS", models: loadModels() });
       // Точечно чиним устаревшую запись памяти про Download/aso (остальное не трогаем).
@@ -398,6 +428,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // кастомные провайдеры пользователя (SecureStore)
       const customs = await listCustomProviders().catch(() => []);
       dispatch({ type: "SET_CUSTOM_MODELS", models: providersToModels(customs) });
+      // Только теперь можно зеркалировать живую очередь: снимок прошлого
+      // запуска уже прочитан/закрыт, его не перетираем пустым массивом.
+      try {
+        startApprovalPersistence();
+      } catch {}
       dispatch({ type: "SET_READY" });
     })();
 

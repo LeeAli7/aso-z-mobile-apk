@@ -52,7 +52,8 @@
     "web": "expo start --web",
     "test:url": "node --experimental-strip-types src/core/url.smoke.mjs",
     "test:agent": "node --experimental-strip-types src/core/agentContinuation.smoke.mjs",
-    "test:approvals": "node --experimental-strip-types src/core/approvals.smoke.mjs"
+    "test:approvals": "node --experimental-strip-types src/core/approvals.smoke.mjs",
+    "test:recovery": "node --experimental-strip-types src/core/approvalRecovery.smoke.mjs"
   },
   "private": true
 }

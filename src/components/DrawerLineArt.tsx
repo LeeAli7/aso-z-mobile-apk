@@ -353,8 +353,17 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
                       {pendingApprovals.some((p) => p.sessionId === s.id) && (
                         <View
                           accessibilityLabel={t("approval_badge")}
-                          style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: theme.danger }}
-                        />
+                          style={{
+                            flexDirection: "row", alignItems: "center", gap: 4,
+                            height: 19, paddingHorizontal: 6, borderRadius: 10,
+                            borderWidth: 1, borderColor: theme.danger,
+                          }}
+                        >
+                          <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: theme.danger }} />
+                          <Text style={{ color: theme.danger, fontSize: 10, fontWeight: "600" }}>
+                            {t("approval_badge_short")}
+                          </Text>
+                        </View>
                       )}
                     </Pressable>
                     </RowIn>

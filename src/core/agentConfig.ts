@@ -53,7 +53,7 @@ const LEGACY_KEYS = {
 export const DEFAULT_AGENT_CONFIG: AgentConfig = {
   maxTurns: 30,
   approvalsMode: "smart",
-  approvalsTimeoutSec: 120,
+  approvalsTimeoutSec: 300,
   permissions: { terminal: "allow", files: "allow", network: "allow" },
   compressionEnabled: true,
   compressionThreshold: 0.5,

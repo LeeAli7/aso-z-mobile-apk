@@ -213,6 +213,7 @@ const ru = {
   approval_kind_files: "файлы",
   approval_kind_network: "сеть",
   approval_badge: "Ждёт подтверждения",
+  approval_badge_short: "Ждёт",
   approval_allow_short: "Разрешить",
 
   // строка повтора над капсулой ввода
@@ -438,6 +439,7 @@ const en = {
   approval_kind_files: "files",
   approval_kind_network: "network",
   approval_badge: "Awaiting approval",
+  approval_badge_short: "Waiting",
   approval_allow_short: "Allow",
 
   retry_n_of_m: "Retry {n} of {m}",
