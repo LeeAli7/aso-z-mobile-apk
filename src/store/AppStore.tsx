@@ -390,6 +390,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const { migrateLegacyMemory } = await import("../core/memory");
         await migrateLegacyMemory();
       } catch {}
+      // Старое разрешение «Запретить» (deny) → «Спрашивать» (ask).
+      try {
+        const { migrateLegacyPermissions } = await import("../core/agentConfig");
+        await migrateLegacyPermissions();
+      } catch {}
       // кастомные провайдеры пользователя (SecureStore)
       const customs = await listCustomProviders().catch(() => []);
       dispatch({ type: "SET_CUSTOM_MODELS", models: providersToModels(customs) });

@@ -6,20 +6,23 @@
  * понятный ответ и не зацикливается.
  *
  * Терминал умеет читать/писать файлы и выходить в сеть, поэтому для команд
- * действуют все три категории: иначе files=deny обходился бы через run_command.
+ * действуют все три категории: иначе files=ask обходился бы через run_command.
  *
- * ask — подтверждение перед вызовом (на web немодальный DOM-диалог, нативно
- * Alert). Диалог отменяется сигналом Стоп и ограничен approvalsTimeoutSec;
- * в фоне (крон) подтверждение недоступно, такой вызов отклоняется, а не зависает.
+ * ask — подтверждение карточкой прямо в ленте своей сессии (Hermes approval:
+ * once / session / always / deny). Карточка отменяется сигналом Стоп и
+ * ограничена approvalsTimeoutSec; автозадача с таймаутом получает отказ, и в
+ * результате крона видно, что именно отклонено и почему.
  * Сбой чтения/повреждённый конфиг — отказ (fail-closed), а не «всё можно».
  */
-import { Alert, Platform } from "react-native";
 import {
   loadAgentConfig,
   loadPermissionsStrict,
+  updatePermissions,
   type PermissionKind,
   type PermissionMode,
 } from "./agentConfig";
+import { showApproval, type ApprovalDecision } from "./approvals";
+import { approvalRequestReachable } from "./approvalNotify";
 
 /** Канонические имена тулов и синонимы → категория. Неизвестные не ограничены. */
 const TOOL_KIND: Record<string, PermissionKind> = {
@@ -76,111 +79,60 @@ function kindsForTool(name: string): PermissionKind[] {
   return [kind];
 }
 
-type AskResult = "allow" | "deny" | "cancel" | "timeout";
-
-/** Один диалог за раз: параллельные тулы не должны перекрывать Alert. */
-let askChain: Promise<void> = Promise.resolve();
-
-/** Web не умеет Alert.alert (react-native-web делает его пустышкой), а
- *  window.confirm блокирует поток: таймаут и Стоп не успевают сработать.
- *  Поэтому рисуем обычный DOM-диалог с теми же исходами allow/deny/cancel/timeout. */
-function askWeb(title: string, message: string, signal: AbortSignal | undefined, timeoutMs: number): Promise<AskResult> {
-  if (signal?.aborted) return Promise.resolve("cancel");
-  const doc = (globalThis as unknown as { document?: any }).document;
-  if (!doc || !doc.body) return Promise.resolve("deny");
-  return new Promise<AskResult>((resolve) => {
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const overlay = doc.createElement("div");
-    overlay.setAttribute("role", "dialog");
-    overlay.setAttribute("aria-modal", "true");
-    overlay.style.cssText =
-      "position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.55);" +
-      "display:flex;align-items:center;justify-content:center;padding:20px;" +
-      "font-family:system-ui,-apple-system,sans-serif;";
-    const box = doc.createElement("div");
-    box.style.cssText =
-      "max-width:420px;width:100%;background:#fff;color:#111;border-radius:16px;" +
-      "padding:18px;box-shadow:0 18px 50px rgba(0,0,0,.35);";
-    const heading = doc.createElement("div");
-    heading.textContent = title;
-    heading.style.cssText = "font-weight:700;font-size:16px;margin-bottom:10px;";
-    const text = doc.createElement("div");
-    text.textContent = message;
-    text.style.cssText = "font-size:13.5px;line-height:1.45;white-space:pre-wrap;margin-bottom:16px;";
-    const row = doc.createElement("div");
-    row.style.cssText = "display:flex;gap:10px;justify-content:flex-end;";
-    const deny = doc.createElement("button");
-    deny.type = "button";
-    deny.textContent = "Запретить";
-    deny.style.cssText = "min-height:44px;padding:0 16px;border-radius:12px;border:1px solid #ccc;background:#fff;color:#111;font-size:14px;cursor:pointer;";
-    const allow = doc.createElement("button");
-    allow.type = "button";
-    allow.textContent = "Разрешить";
-    allow.style.cssText = "min-height:44px;padding:0 16px;border-radius:12px;border:0;background:#111;color:#fff;font-size:14px;cursor:pointer;";
-    row.append(deny, allow);
-    box.append(heading, text, row);
-    overlay.append(box);
-
-    const onKey = (e: any) => { if (e.key === "Escape") finish("deny"); };
-    const onAbort = () => finish("cancel");
-    function finish(v: AskResult) {
-      if (settled) return;
-      settled = true;
-      if (timer !== undefined) clearTimeout(timer);
-      doc.removeEventListener("keydown", onKey, true);
-      signal?.removeEventListener("abort", onAbort);
-      overlay.remove();
-      resolve(v);
-    }
-    deny.addEventListener("click", () => finish("deny"));
-    allow.addEventListener("click", () => finish("allow"));
-    overlay.addEventListener("click", (e: any) => { if (e.target === overlay) finish("deny"); });
-    doc.addEventListener("keydown", onKey, true);
-    signal?.addEventListener("abort", onAbort, { once: true });
-    doc.body.appendChild(overlay);
-    timer = setTimeout(() => finish("timeout"), Math.max(10_000, timeoutMs));
-    if (signal?.aborted) finish("cancel");
-    try { allow.focus(); } catch {}
-  });
+/** «В этой сессии»: выданные категории живут в памяти до перезапуска приложения. */
+const sessionGrants = new Map<string, Set<PermissionKind>>();
+const grantKey = (sessionId?: string): string =>
+  (sessionId ? String(sessionId) : "") || "__default__";
+function grantedInSession(sessionId: string | undefined, kind: PermissionKind): boolean {
+  return !!sessionGrants.get(grantKey(sessionId))?.has(kind);
+}
+function grantSession(sessionId: string | undefined, kinds: PermissionKind[]): void {
+  const key = grantKey(sessionId);
+  const set = sessionGrants.get(key) ?? new Set<PermissionKind>();
+  for (const k of kinds) set.add(k);
+  sessionGrants.delete(key);
+  sessionGrants.set(key, set);
+  // Долгоживущий процесс: не копим гранты удалённых сессий без предела.
+  while (sessionGrants.size > 200) {
+    const oldest = sessionGrants.keys().next().value;
+    if (oldest === undefined) break;
+    sessionGrants.delete(oldest);
+  }
 }
 
-function askNative(title: string, message: string, signal?: AbortSignal, timeoutMs = 120_000): Promise<AskResult> {
-  if (signal?.aborted) return Promise.resolve("cancel");
-  if (Platform.OS === "web") return askWeb(title, message, signal, timeoutMs);
-  return new Promise<AskResult>((resolve) => {
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (v: AskResult) => {
-      if (settled) return;
-      settled = true;
-      if (timer !== undefined) clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      resolve(v);
-    };
-    const onAbort = () => finish("cancel");
-    signal?.addEventListener("abort", onAbort, { once: true });
-    timer = setTimeout(() => finish("timeout"), Math.max(10_000, timeoutMs));
-    try {
-      Alert.alert(
-        title,
-        message,
-        [
-          { text: "Запретить", style: "cancel", onPress: () => finish("deny") },
-          { text: "Разрешить", onPress: () => finish("allow") },
-        ],
-        { cancelable: true, onDismiss: () => finish("deny") },
-      );
-    } catch {
-      finish("deny");
-    }
-  });
+/** Последний отказ хода по сессии — для результата автозадачи (крон). */
+export interface ApprovalRefusal {
+  toolName: string;
+  kinds: PermissionKind[];
+  reason: "denied" | "timeout" | "cancelled" | "save_failed";
+  /** Короткая причина для строки результата крона. */
+  message: string;
+  at: number;
+}
+const refusals = new Map<string, ApprovalRefusal>();
+
+function recordRefusal(
+  sessionId: string | undefined,
+  toolName: string,
+  kinds: PermissionKind[],
+  reason: ApprovalRefusal["reason"],
+  message: string,
+): void {
+  refusals.delete(grantKey(sessionId));
+  refusals.set(grantKey(sessionId), { toolName, kinds: [...kinds], reason, message, at: Date.now() });
+  while (refusals.size > 200) {
+    const oldest = refusals.keys().next().value;
+    if (oldest === undefined) break;
+    refusals.delete(oldest);
+  }
 }
 
-function askSerial(title: string, message: string, signal?: AbortSignal, timeoutMs?: number): Promise<AskResult> {
-  const run = askChain.then(() => askNative(title, message, signal, timeoutMs));
-  askChain = run.then(() => undefined, () => undefined);
-  return run;
+export function clearApprovalRefusal(sessionId?: string): void {
+  refusals.delete(grantKey(sessionId));
+}
+
+export function getApprovalRefusal(sessionId?: string): ApprovalRefusal | null {
+  return refusals.get(grantKey(sessionId)) ?? null;
 }
 
 export interface PermissionDecision {
@@ -190,12 +142,66 @@ export interface PermissionDecision {
 }
 
 export interface PermissionCheckOptions {
+  /** Сессия, чей ход вызывает тул: к ней привязана карточка и её бейдж. */
+  sessionId?: string;
+  /** Автозадача (крон): карточка помечена, без ответа — отказ по таймауту. */
   background?: boolean;
   signal?: AbortSignal;
 }
 
+function refusalFor(
+  verdict: ApprovalDecision | "save_failed",
+  name: string,
+  kinds: PermissionKind[],
+  askedLabels: string,
+  timeoutSec: number,
+  sessionId?: string,
+): PermissionDecision {
+  if (verdict === "deny") {
+    recordRefusal(sessionId, name, kinds, "denied", `пользователь отклонил «${name}» (${askedLabels})`);
+    return {
+      ok: false,
+      result:
+        `Отклонено: пользователь не разрешил вызов «${name}» (${askedLabels}: спрашивать). ` +
+        `Не повторяй его без новой просьбы пользователя.`,
+    };
+  }
+  if (verdict === "timeout") {
+    recordRefusal(
+      sessionId,
+      name,
+      kinds,
+      "timeout",
+      `подтверждение «${name}» (${askedLabels}) не получено вовремя — таймаут ${timeoutSec} с`,
+    );
+    return {
+      ok: false,
+      result:
+        `Отклонено: подтверждение для «${name}» не получено вовремя (${askedLabels}, таймаут ${timeoutSec} с). ` +
+        `Не повторяй его без новой просьбы пользователя.`,
+    };
+  }
+  if (verdict === "cancel") {
+    recordRefusal(sessionId, name, kinds, "cancelled", `вызов «${name}» отменён — ход остановлен`);
+    return { ok: false, result: "Вызов отменён: ход остановлен пользователем." };
+  }
+  recordRefusal(
+    sessionId,
+    name,
+    kinds,
+    "save_failed",
+    `не удалось сохранить постоянное разрешение для «${name}»`,
+  );
+  return {
+    ok: false,
+    result:
+      `Отклонено: не удалось сохранить постоянное разрешение для «${name}» (${askedLabels}). ` +
+      `Разрешение не изменено; вызов не выполнен.`,
+  };
+}
+
 /**
- * Проверить право на вызов тула. Для ask показывает подтверждение.
+ * Проверить право на вызов тула. Для ask показывает карточку в ленте.
  * `detail` — короткая строка (команда/путь/запрос), чтобы человек понимал,
  * что именно разрешает.
  */
@@ -220,62 +226,60 @@ export async function checkToolPermission(
     };
   }
 
-  const denied = kinds.filter((k) => perms[k] === "deny");
-  if (denied.length) {
-    return {
-      ok: false,
-      result:
-        `Инструмент «${name}» запрещён настройками (${denied.map((k) => KIND_LABEL[k]).join(", ")}: запрещено). ` +
-        `Не вызывай его и не обходи другими тулами; скажи пользователю, что доступ закрыт ` +
-        `в Настройки → Агент → Разрешения.`,
-    };
-  }
-
-  const asked = kinds.filter((k) => perms[k] === "ask");
+  // session-грант уже покрывает категорию; спросить надо только оставшиеся ask.
+  // «Запретить» в модели больше нет: loadPermissionsStrict нормализует старый deny в ask.
+  const asked = kinds.filter((k) => perms[k] === "ask" && !grantedInSession(options.sessionId, k));
   if (!asked.length) return { ok: true };
   const askedLabels = asked.map((k) => KIND_LABEL[k]).join(", ");
 
-  if (options.background) {
-    return {
-      ok: false,
-      result:
-        `Инструмент «${name}» требует подтверждения (${askedLabels}: спрашивать), но автозадача ` +
-        `выполняется в фоне без пользователя. Не повторяй вызов; сообщи, что нужно ` +
-        `подтверждение или разрешение allow в Настройки → Агент → Разрешения.`,
-    };
-  }
   if (options.signal?.aborted) {
+    recordRefusal(options.sessionId, name, asked, "cancelled", `вызов «${name}» отменён — ход остановлен`);
     return { ok: false, result: "Вызов отменён: ход остановлен пользователем." };
   }
 
-  const short = detail.trim().slice(0, 180);
+  // Автозадача: если её сессия не открыта и уведомление с кнопками показать
+  // нельзя (старый APK, нет разрешения), не висим до таймаута впустую.
+  if (options.background && !(await approvalRequestReachable(options.sessionId))) {
+    const msg =
+      `Автозадача не может получить подтверждение «${name}» (${askedLabels}): ` +
+      `уведомления с кнопками недоступны. Вызов отклонён; включи уведомления в ` +
+      `системных настройках или разреши категорию в Настройки → Агент → Разрешения.`;
+    recordRefusal(options.sessionId, name, asked, "denied", msg);
+    return { ok: false, result: msg };
+  }
+
   let timeoutSec = 120;
   try {
     const cfg = await loadAgentConfig();
     if (Number.isFinite(cfg.approvalsTimeoutSec)) timeoutSec = cfg.approvalsTimeoutSec;
   } catch {}
-  const verdict = await askSerial(
-    `Разрешить ${askedLabels}?`,
-    `Агент хочет вызвать «${name}»${short ? `:\n${short}` : ""}`,
-    options.signal,
-    Math.max(10, Math.min(600, timeoutSec)) * 1000,
-  );
-  if (verdict === "allow") return { ok: true };
-  if (verdict === "cancel") {
-    return { ok: false, result: "Вызов отменён: ход остановлен пользователем." };
+  timeoutSec = Math.max(10, Math.min(600, timeoutSec));
+
+  const verdict = await showApproval({
+    sessionId: options.sessionId,
+    toolName: name,
+    kinds: asked,
+    detail,
+    timeoutMs: timeoutSec * 1000,
+    background: options.background === true,
+    signal: options.signal,
+  });
+
+  if (verdict === "once") return { ok: true };
+  if (verdict === "session") {
+    grantSession(options.sessionId, asked);
+    return { ok: true };
   }
-  if (verdict === "timeout") {
-    return {
-      ok: false,
-      result:
-        `Подтверждение для «${name}» не получено вовремя (${askedLabels}) — вызов отклонён. ` +
-        `Не повторяй его без новой просьбы пользователя.`,
-    };
+  if (verdict === "always") {
+    try {
+      await updatePermissions(asked, "allow");
+      return { ok: true };
+    } catch {
+      return refusalFor("save_failed", name, asked, askedLabels, timeoutSec, options.sessionId);
+    }
   }
-  return {
-    ok: false,
-    result:
-      `Пользователь не разрешил вызов «${name}» (${askedLabels}: спрашивать). ` +
-      `Не повторяй его без новой просьбы пользователя.`,
-  };
+  if (verdict === "deny" || verdict === "timeout" || verdict === "cancel") {
+    return refusalFor(verdict, name, asked, askedLabels, timeoutSec, options.sessionId);
+  }
+  return { ok: false, result: `Отклонено: неизвестный ответ на подтверждение «${name}».` };
 }

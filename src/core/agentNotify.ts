@@ -24,7 +24,7 @@ const KEY_ENABLED = "aso_notify_done";
 const TAG_DONE = "aso_done";
 const TAG_FAIL = "aso_fail";
 
-let askedPermission = false;
+let permissionPromise: Promise<boolean> | null = null;
 
 /** Включены ли уведомления (по умолчанию — да). */
 export async function notifyEnabled(): Promise<boolean> {
@@ -48,15 +48,26 @@ export async function setNotifyEnabled(on: boolean): Promise<void> {
   }
 }
 
-/** Разрешение на уведомления (Android 13+). Возвращает true, если можно слать. */
-export async function ensureNotifyPermission(): Promise<boolean> {
+/** Разрешение на уведомления (Android 13+). Возвращает true, если можно слать.
+ *  Параллельные вызовы ждут один и тот же запрос, а не получают true до ответа. */
+export function ensureNotifyPermission(): Promise<boolean> {
+  if (!permissionPromise) {
+    permissionPromise = askNotifyPermission().then((ok) => {
+      // Отказ не кэшируем навсегда: иначе после включения уведомлений
+      // в системных настройках пришлось бы перезапускать приложение.
+      if (!ok) permissionPromise = null;
+      return ok;
+    });
+  }
+  return permissionPromise;
+}
+
+async function askNotifyPermission(): Promise<boolean> {
   if (Platform.OS !== "android") return false;
   if (!canNotify()) {
     trace("app", "уведомления: в этой сборке APK нет нативного метода notify — нужна пересборка");
     return false;
   }
-  if (askedPermission) return true;
-  askedPermission = true;
   try {
     if (Platform.Version < 33) return true;
     const perm = (PermissionsAndroid.PERMISSIONS as any).POST_NOTIFICATIONS as string;

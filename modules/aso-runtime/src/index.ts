@@ -64,6 +64,11 @@ export interface AsoRuntimeNative {
   /** Системное уведомление (задача готова / сбой). */
   notify?(title: string, body: string, tag?: string): boolean;
   cancelNotify?(tag?: string): boolean;
+  /** Уведомление с кнопками подтверждения инструмента. */
+  notifyApproval?(title: string, body: string, approvalId: string, allowLabel: string, denyLabel: string): boolean;
+  cancelApprovalNotify?(approvalId: string): boolean;
+  /** Забрать решение кнопки уведомления (одноразово): once/deny или пусто. */
+  takeApprovalDecision?(approvalId: string): string;
 }
 
 type AsoRuntimeEvents = {
@@ -209,6 +214,46 @@ export function cancelResultNotify(tag?: string): void {
 export function canNotify(): boolean {
   try {
     return typeof native?.notify === "function";
+  } catch {
+    return false;
+  }
+}
+
+/** Уведомление с кнопками «Разрешить»/«Отклонить» для запроса подтверждения. */
+export function notifyApproval(
+  title: string,
+  body: string,
+  approvalId: string,
+  allowLabel: string,
+  denyLabel: string,
+): boolean {
+  try {
+    return native?.notifyApproval?.(title, body, approvalId, allowLabel, denyLabel) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+export function cancelApprovalNotify(approvalId: string): void {
+  try {
+    native?.cancelApprovalNotify?.(approvalId);
+  } catch {
+    /* не критично */
+  }
+}
+
+export function takeApprovalDecision(approvalId: string): "once" | "deny" | null {
+  try {
+    const d = native?.takeApprovalDecision?.(approvalId);
+    return d === "once" || d === "deny" ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+export function canApprovalNotify(): boolean {
+  try {
+    return typeof native?.notifyApproval === "function";
   } catch {
     return false;
   }

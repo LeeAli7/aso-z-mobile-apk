@@ -1578,6 +1578,7 @@ async function streamAgentChatInner(
       })),
     });
     const toolCtx = {
+      sessionId: options?.sessionId,
       projectId: options?.projectId,
       cwd: options?.cwd,
       background: options?.cron === true,

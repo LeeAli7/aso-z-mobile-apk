@@ -480,6 +480,82 @@ class AsoRuntimeModule : Module() {
             } catch (_: Exception) { false }
         }
 
+        // Системное уведомление с кнопками подтверждения, когда пользователь
+        // вне приложения или активна другая сессия. Кнопки — BroadcastReceiver,
+        // поэтому решение доходит даже без JS; JS забирает его опросом.
+        Function("notifyApproval") { title: String, body: String, approvalId: String, allowLabel: String, denyLabel: String ->
+            try {
+                val ctx = context()
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    Log.w(tag, "notifyApproval: нет разрешения POST_NOTIFICATIONS")
+                    return@Function false
+                }
+                val mgr = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                if (Build.VERSION.SDK_INT >= 26) {
+                    val ch = android.app.NotificationChannel(
+                        "aso_approval", "Подтверждения инструментов", android.app.NotificationManager.IMPORTANCE_HIGH,
+                    )
+                    ch.description = "Запрос разрешения выполнить инструмент"
+                    ch.enableVibration(true)
+                    mgr.createNotificationChannel(ch)
+                }
+                val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+                val pi = android.app.PendingIntent.getActivity(
+                    ctx, ("approval:" + approvalId).hashCode(), launch,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                )
+                fun actionPi(decision: String): android.app.PendingIntent {
+                    val i = Intent(ctx, AsoApprovalReceiver::class.java)
+                        .setAction(AsoApprovalReceiver.ACTION)
+                        .putExtra(AsoApprovalReceiver.EXTRA_ID, approvalId)
+                        .putExtra(AsoApprovalReceiver.EXTRA_DECISION, decision)
+                    return android.app.PendingIntent.getBroadcast(
+                        ctx, (approvalId + ":" + decision).hashCode(), i,
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                    )
+                }
+                val n = androidx.core.app.NotificationCompat.Builder(ctx, "aso_approval")
+                    .setSmallIcon(R.drawable.aso_notif)
+                    .setContentTitle(mdRich(title))
+                    .setContentText(mdRich(body))
+                    .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(mdRich(body)))
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PRIVATE)
+                    .setOnlyAlertOnce(true)
+                    .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                    .addAction(0, allowLabel, actionPi("once"))
+                    .addAction(0, denyLabel, actionPi("deny"))
+                    .build()
+                mgr.notify(AsoApprovalReceiver.notificationId(approvalId), n)
+                true
+            } catch (e: Exception) {
+                Log.w(tag, "notifyApproval failed: $e")
+                false
+            }
+        }
+
+        Function("cancelApprovalNotify") { approvalId: String ->
+            try {
+                val mgr = context().getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                mgr.cancel(AsoApprovalReceiver.notificationId(approvalId))
+                true
+            } catch (_: Exception) { false }
+        }
+
+        // Забрать решение, принятое кнопкой уведомления (одноразово).
+        Function("takeApprovalDecision") { approvalId: String ->
+            try {
+                val prefs = context().getSharedPreferences(AsoApprovalReceiver.PREFS, Context.MODE_PRIVATE)
+                val d = prefs.getString(approvalId, null)
+                if (d != null) prefs.edit().remove(approvalId).apply()
+                d ?: ""
+            } catch (_: Exception) { "" }
+        }
+
         // Текущий режим среды (без запуска команд): "proot" | "bootstrap" | "toybox" | "unknown".
         // Используется UI, чтобы показать, почему команды идут через toybox (SELinux).
         Function("getRuntimeMode") {

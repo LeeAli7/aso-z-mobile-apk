@@ -10,6 +10,7 @@ import { ApertureSpin } from "../design-system/components/ApertureMark";
 import { SearchFab } from "./SearchFab";
 import { useApp } from "../store/AppStore";
 import { getSessionRunsVersion, isSessionRunActive, subscribeSessionRuns } from "../core/sessionRuns";
+import { getPendingApprovals, subscribeApprovals } from "../core/approvals";
 
 export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
   const { theme, state, t, newSession, setActive, dispatch, deleteSession } = useApp();
@@ -17,6 +18,7 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
   const [q, setQ] = useState("");
   // статус строки — из общего реестра ходов, а не из messages[].streaming
   useSyncExternalStore(subscribeSessionRuns, getSessionRunsVersion, getSessionRunsVersion);
+  const pendingApprovals = useSyncExternalStore(subscribeApprovals, getPendingApprovals, getPendingApprovals);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -119,6 +121,12 @@ export function SessionsWindow({ onPicked }: { onPicked: () => void }) {
                       color: on ? theme.text : theme.dim,
                       fontWeight: on ? "600" : "400",
                     }}>{s.name}</Text>
+                  )}
+                  {pendingApprovals.some((p) => p.sessionId === s.id) && (
+                    <View
+                      accessibilityLabel={t("approval_badge")}
+                      style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: theme.danger }}
+                    />
                   )}
                 </Pressable>
               );

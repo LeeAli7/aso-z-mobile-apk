@@ -980,8 +980,9 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
             <View style={{ padding: 14, backgroundColor: theme.surface }}>
               <Text style={{ color: theme.text, fontSize: 13.5, marginBottom: 4 }}>Разрешения инструментов</Text>
               <Text style={{ color: theme.dim, fontSize: 11.5, lineHeight: 17, marginBottom: 10 }}>
-                allow — выполнять сразу, ask — спрашивать перед каждым вызовом, deny — запретить.
-                Команда терминала может читать файлы и ходить в сеть, поэтому для неё действуют все три разрешения.
+                Спрашивать — перед вызовом в ленте чата появляется карточка подтверждения.
+                Разрешать — выполнять сразу. Команда терминала может читать файлы и ходить в сеть,
+                поэтому для неё действуют все три разрешения.
               </Text>
               {!permsLoaded ? (
                 <Text style={{ color: theme.mute, fontSize: 12 }}>Загрузка…</Text>
@@ -1012,9 +1013,8 @@ export function SettingsScreen({ navigation, route }: { navigation: any; route?:
                       </View>
                       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                         {([
-                          ["allow", "Разрешить"],
                           ["ask", "Спрашивать"],
-                          ["deny", "Запретить"],
+                          ["allow", "Разрешать"],
                         ] as [PermissionMode, string][]).map(([mode, text]) => (
                           <Chip
                             key={mode}

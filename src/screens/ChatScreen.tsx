@@ -43,6 +43,8 @@ import RecTimer from "../components/RecTimer";
 import { WaitLabel } from "../components/WaitLabel";
 import { CodeSheet, ChainSheet } from "../components/TurnSheets";
 import { RetryBar } from "../components/RetryBar";
+import { ApprovalCardSlot } from "../components/ApprovalCard";
+import { configureApprovalNotify } from "../core/approvalNotify";
 import { toolsToFail } from "../core/turnState";
 import {
   beatSessionRun,
@@ -83,6 +85,7 @@ import { setSessionTitleGetter, setSessionTitleSink } from "../core/tools";
 import { getToolDefs, getToolDefsGated } from "../core/tools";
 import { registerBg, unregisterBg } from "../core/background";
 import { claimDueJobs, setJobResult } from "../core/cron";
+import { clearApprovalRefusal, getApprovalRefusal } from "../core/permissions";
 import { runSelfReview } from "../core/selfImprove";
 import { ensureServiceIdle, ensureBatteryExemption, serviceDiagnostics, serviceLine, wake } from "../core/keepAlive";
 import { BgIndicator } from "../components/BgTasksSheet";
@@ -1112,6 +1115,13 @@ const cornerStyle = useAnimatedStyle(() => ({
   }, [attachProg]);
 
   const active = state.sessions.find((s) => s.id === state.activeSessionId) ?? null;
+
+  // Системное уведомление с Allow/Deny: только если приложение в фоне или
+  // ожидает подтверждения другая сессия. В активной сессии карточка в ленте.
+  useEffect(() => {
+    configureApprovalNotify({ foregroundSessionId: active?.id ?? null, lang: state.lang });
+  }, [active?.id, state.lang]);
+  useEffect(() => () => configureApprovalNotify({ foregroundSessionId: null }), []);
   // Строка повтора принадлежит своей сессии и не висит поверх чужого чата.
   const shownRetry = retry && retryOwnerRef.current === state.activeSessionId ? retry : null;
   const allModels = useMemo(() => {
@@ -1703,6 +1713,9 @@ const cornerStyle = useAnimatedStyle(() => ({
         return;
       }
 
+      // Новый ход начинается с чистого списка отказов: в результате крона
+      // должен быть виден отказ именно этого запуска, а не прошлого.
+      clearApprovalRefusal(sid);
       const runId = beginRun(sid);
       // Стоп из кнопки/сторожа сразу удаляет запись реестра (finishRun), поэтому
       // «остановлен ли этот ход» помним по runId до прихода aborted-колбэков.
@@ -2393,7 +2406,12 @@ const cornerStyle = useAnimatedStyle(() => ({
           // Явно передаём имя (в state новой сессии ещё нет) и признак крона:
           // иначе rename_session уводил имя в активный чат пользователя.
           void sendText(prompt, { sessionId: cronId, cron: true, sessionTitle: cronTitle }).then((ok) => {
-            void setJobResult(job.id, ok ? "выполнена" : "ошибка").catch(() => {});
+            const refusal = getApprovalRefusal(cronId);
+            clearApprovalRefusal(cronId);
+            const result = ok
+              ? (refusal ? `выполнена (отказ: ${refusal.message})` : "выполнена")
+              : (refusal ? `отклонено: ${refusal.message}` : "ошибка");
+            void setJobResult(job.id, result).catch(() => {});
           });
         }
       } catch {
@@ -3029,26 +3047,29 @@ const cornerStyle = useAnimatedStyle(() => ({
           keyExtractor={(g) => g.id}
           showsVerticalScrollIndicator={false}
           ListFooterComponent={
-            waitingFirst ? (
-              <View
-                style={{ flexDirection: "row", alignItems: "center", paddingTop: 10, paddingLeft: 2 }}
-                accessibilityLabel="Агент думает"
-              >
-                <View style={{ marginRight: 9 }}>
-                  <ApertureSpin
-                    size={22}
-                    color={theme.text}
-                    cycle={1080}
-                    min={0.14}
-                    pulse={step && step.sid === (active?.id ?? "") ? step.label : "idle"}
+            <>
+              <ApprovalCardSlot sessionId={active?.id ?? ""} theme={theme} lang={state.lang} />
+              {waitingFirst ? (
+                <View
+                  style={{ flexDirection: "row", alignItems: "center", paddingTop: 10, paddingLeft: 2 }}
+                  accessibilityLabel="Агент думает"
+                >
+                  <View style={{ marginRight: 9 }}>
+                    <ApertureSpin
+                      size={22}
+                      color={theme.text}
+                      cycle={1080}
+                      min={0.14}
+                      pulse={step && step.sid === (active?.id ?? "") ? step.label : "idle"}
+                    />
+                  </View>
+                  <WaitLabel
+                    active={waitingFirst}
+                    text={step && step.sid === (active?.id ?? "") ? step.label : t("step_default")}
                   />
                 </View>
-                <WaitLabel
-                  active={waitingFirst}
-                  text={step && step.sid === (active?.id ?? "") ? step.label : t("step_default")}
-                />
-              </View>
-            ) : null
+              ) : null}
+            </>
           }
           /* paddingBottom — только воздух: капсула стоит в потоке ниже списка,
              поэтому прежний composerH + 24 давал пустую полосу над капсулой. */

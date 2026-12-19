@@ -9,7 +9,7 @@
  * Никакого стекла, свечений и полупрозрачных слоёв: чёрный фон,
  * белые иконки, серый вторичный текст.
  */
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import {
   Keyboard,
   Pressable,
@@ -36,6 +36,7 @@ import { Shimmer } from "./Shimmer";
 import { AppIcon, AppIconName } from "../design-system/components/AppIcon";
 import { ModelInfo } from "../core/gateway";
 import { Session } from "../store/AppStore";
+import { getPendingApprovals, subscribeApprovals } from "../core/approvals";
 import { fonts } from "../theme/tokens";
 
 /** Строка списка: появляется со сдвигом вверх, каскадом по индексу. */
@@ -151,6 +152,7 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
   // Поиск живёт внутри панели: раньше каждый символ пересобирал весь
   // ChatScreen (3900 строк, пять шторок) — ввод заметно подтормаживал.
   const [q, setQ] = useState("");
+  const pendingApprovals = useSyncExternalStore(subscribeApprovals, getPendingApprovals, getPendingApprovals);
   // Клавиатура: edge-to-edge Android не сжимает окно, поэтому поиск в футере
   // уезжал под IME. Поднимаем низ панели сами — на высоту клавиатуры.
   const [kb, setKb] = useState(0);
@@ -348,6 +350,12 @@ export const DrawerLineArt = React.memo(function DrawerLineArt({
                       <Text numberOfLines={1} style={{ flex: 1, color: on ? theme.text : theme.dim, fontSize: 15.5, fontWeight: on ? "600" : "400" }}>
                         {s.name}
                       </Text>
+                      {pendingApprovals.some((p) => p.sessionId === s.id) && (
+                        <View
+                          accessibilityLabel={t("approval_badge")}
+                          style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: theme.danger }}
+                        />
+                      )}
                     </Pressable>
                     </RowIn>
                   );

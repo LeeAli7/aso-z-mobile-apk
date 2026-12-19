@@ -10,7 +10,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 export type ApprovalsMode = "smart" | "manual" | "off";
 
 /** Разрешение на категорию инструментов (Hermes: approvals по типам). */
-export type PermissionMode = "allow" | "ask" | "deny";
+export type PermissionMode = "allow" | "ask";
 export type PermissionKind = "terminal" | "files" | "network";
 export interface ToolPermissions {
   terminal: PermissionMode;
@@ -63,13 +63,18 @@ export const DEFAULT_AGENT_CONFIG: AgentConfig = {
   curatorEnabled: true,
 };
 
-const MODES: PermissionMode[] = ["allow", "ask", "deny"];
+const MODES: PermissionMode[] = ["allow", "ask"];
+/** Старое «Запретить» мигрирует в «Спрашивать» (deny больше не режим UI). */
+const LEGACY_MODES = ["allow", "ask", "deny"];
 
 /** Старые конфиги не знают permissions; мусор из JSON не должен ломать гейт. */
 function normalizePermissions(raw: unknown): ToolPermissions {
   const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const pick = (k: PermissionKind): PermissionMode =>
-    MODES.includes(src[k] as PermissionMode) ? (src[k] as PermissionMode) : DEFAULT_AGENT_CONFIG.permissions[k];
+  const pick = (k: PermissionKind): PermissionMode => {
+    const v = src[k];
+    if (v === "deny") return "ask";
+    return MODES.includes(v as PermissionMode) ? (v as PermissionMode) : DEFAULT_AGENT_CONFIG.permissions[k];
+  };
   return { terminal: pick("terminal"), files: pick("files"), network: pick("network") };
 }
 
@@ -101,7 +106,7 @@ export async function loadPermissionsStrict(): Promise<ToolPermissions> {
   if (p !== undefined) {
     if (!p || typeof p !== "object" || Array.isArray(p)) throw new Error("разрешения повреждены");
     for (const k of ["terminal", "files", "network"] as const) {
-      if (k in (p as Record<string, unknown>) && !MODES.includes((p as Record<string, unknown>)[k] as PermissionMode)) {
+      if (k in (p as Record<string, unknown>) && !LEGACY_MODES.includes(String((p as Record<string, unknown>)[k]))) {
         throw new Error("разрешения повреждены");
       }
     }
@@ -204,6 +209,40 @@ export function updatePermission(kind: PermissionKind, mode: PermissionMode): Pr
       ...cur,
       permissions: { ...cur.permissions, [kind]: mode },
     };
+    await AsyncStorage.setItem(KEY, JSON.stringify(next));
+    await mirrorLegacy(next);
+    return next.permissions;
+  });
+}
+
+/** Миграция старого режима «Запретить» (deny) → «Спрашивать» (ask).
+ *  Пишет конфиг один раз под очередью, чтобы deny не остался в хранилище. */
+export async function migrateLegacyPermissions(): Promise<boolean> {
+  return withAgentWrite(async () => {
+    const raw = await AsyncStorage.getItem(KEY);
+    if (!raw) return false;
+    let parsed: any;
+    try { parsed = JSON.parse(raw); } catch { return false; }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    const p = parsed.permissions;
+    if (!p || typeof p !== "object") return false;
+    const hadDeny = (["terminal", "files", "network"] as const).some((k) => p[k] === "deny");
+    if (!hadDeny) return false;
+    const next: AgentConfig = { ...DEFAULT_AGENT_CONFIG, ...parsed, permissions: normalizePermissions(p) };
+    await AsyncStorage.setItem(KEY, JSON.stringify(next));
+    await mirrorLegacy(next);
+    return true;
+  });
+}
+
+/** Атомарно выставить режим сразу нескольким категориям (кнопка «всегда этот тип»). */
+export function updatePermissions(kinds: PermissionKind[], mode: PermissionMode): Promise<ToolPermissions> {
+  return withAgentWrite(async () => {
+    await loadPermissionsStrict();
+    const cur = await loadAgentConfig();
+    const permissions = { ...cur.permissions };
+    for (const k of kinds) permissions[k] = mode;
+    const next: AgentConfig = { ...cur, permissions };
     await AsyncStorage.setItem(KEY, JSON.stringify(next));
     await mirrorLegacy(next);
     return next.permissions;

@@ -27,6 +27,8 @@ export interface ToolSpec {
 }
 
 export interface ToolContext {
+  /** Сессия, чей ход исполняет тул: к ней привязана карточка подтверждения. */
+  sessionId?: string;
   projectId?: string;
   cwd?: string;
   /** Фоновая автозадача: ask-подтверждение недоступно, не ждём модалку. */
@@ -316,6 +318,7 @@ export async function executeTool(
       "",
     );
     const decision = await checkToolPermission(permName, detail, {
+      sessionId: ctx.sessionId,
       background: ctx.background === true,
       signal: ctx.signal,
     });

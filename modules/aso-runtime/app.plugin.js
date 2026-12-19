@@ -102,6 +102,26 @@ module.exports = function asoRuntimePlugin(config) {
       existing.$["android:stopWithTask"] = "false";
     }
     app.service = services;
+
+    // приёмник кнопок «Разрешить»/«Отклонить» в уведомлении подтверждения
+    const receivers = app.receiver || [];
+    const existingReceiver = receivers.find(
+      (r) => r.$ && r.$["android:name"] === "expo.modules.aso.AsoApprovalReceiver",
+    );
+    if (!existingReceiver) {
+      receivers.push({
+        $: {
+          "android:name": "expo.modules.aso.AsoApprovalReceiver",
+          "android:exported": "false",
+        },
+        "intent-filter": [
+          {
+            action: [{ $: { "android:name": "expo.modules.aso.APPROVAL_DECISION" } }],
+          },
+        ],
+      });
+    }
+    app.receiver = receivers;
     return cfg;
   });
 
