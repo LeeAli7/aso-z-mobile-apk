@@ -35,6 +35,11 @@ import { pickMaxOut } from "./modelLimits";
 import { loadMeta, markNoReasoning, peekMeta } from "./modelMeta";
 import { MAX_OUTPUT_CEILING, clampMaxOutput } from "./modelPrefs";
 import { runToolStep } from "./toolStep";
+import {
+  decideContinuation,
+  stripAutoPrompts,
+  toolResultIndicatesError,
+} from "./agentContinuation";
 import { planBudget, planRetry } from "./retryPlan";
 import { isGoogleEndpoint, isGoogleModel, sanitizeGoogleBody } from "./googleBody";
 import { looksLikeCodeDump } from "./codeDump";
@@ -59,6 +64,25 @@ import { geminiHeaders, geminiUrl, isGemini, readGeminiStream, toGeminiBody } fr
  * skill_view/session_search сюда НЕ входят: это чтение материалов по задаче.
  */
 const SERVICE_TOOLS = new Set(["rename_session", "memory", "memory_snapshot", "todo"]);
+
+/**
+ * Явный признак незавершённости текущего хода: в todo остались открытые
+ * задачи, которые агент создал или изменил в этом ходе. Старые задачи из
+ * прошлых сессий не должны заставлять любой ответ «продолжаться».
+ */
+export async function hasOpenTodoItems(since?: number): Promise<boolean> {
+  try {
+    const { loadTodos } = await import("./todo");
+    const items = await loadTodos();
+    return items.some(
+      (x) =>
+        (x.status === "pending" || x.status === "in_progress") &&
+        (since == null || x.updatedAt >= since),
+    );
+  } catch {
+    return false;
+  }
+}
 
 export interface ModelInfo {
   /** Уникальный ключ модели (напр. "sys:deepseek-v4-flash-free" или кастомный). */
@@ -686,11 +710,11 @@ async function streamChatInner(
       continue;
     }
 
-    // ── АВТОПРОДОЛЖЕНИЕ при обрыве (до 2 раз) — как в Hermes ──
+    // ── АВТОПРОДОЛЖЕНИЕ при обрыве (ровно один раз за ход) ──
     // Провайдер рвёт стрим на полуслове: finish_reason="length", либо поток
     // закрылся без [DONE]/finish_reason, а текст ИЛИ думалка обрываются не на
-    // знаке препинания (известное поведение free-эндпоинтов — Hermes #30963/#31998).
-    // ВАЖНО: проверяем и ДУМАЛКУ — длинные reasoning часто обрываются при пустом контенте.
+    // знаке препинания. Это явный признак незавершённости, но вторая попытка
+    // после нового обрыва только жжёт лимит и плодит дубли ответа.
     const finished =
       finishReason === "stop" ||
       finishReason === "tool_calls" ||
@@ -701,7 +725,7 @@ async function streamChatInner(
       /[.,!?;:)}»"`\n]/.test(textTail) || /[.,!?;:)}»"`\n]/.test(thinkTail);
     const cutOff = finishReason === "length" || (!finished && !endsOk);
     const hasAny = (resText || "").trim().length > 0 || (thinking || "").trim().length > 0;
-    if (cutOff && hasAny && tailAttempts < 2 && !ctrl.signal.aborted) {
+    if (cutOff && hasAny && tailAttempts < 1 && !ctrl.signal.aborted) {
       tailAttempts++;
       const tailText = (resText || "").trim().slice(-200);
       const tailThink = (thinking || "").trim().slice(-200);
@@ -1123,15 +1147,23 @@ async function streamAgentChatInner(
   let codeNudged = false;
   let lastText = "";
   let tailRetries = 0;
-  const MAX_TAIL_RETRIES = 2;
-  // Сколько результатов инструментов реально вернулось в этой задаче и была ли
-  // уже автодокрутка. Симптом из баг-репорта: после tool_result модель бросает
-  // короткое подтверждение («готово») и цепь обрывается — задача не доведена.
+  // Момент начала хода: старые открытые todo не считаются незавершённостью.
+  const turnStartedAt = Date.now();
+  // Одна автодокрутка на весь ход (обрыв/пустой ответ/явные открытые задачи).
+  let autoContinueUsed = false;
+  // Фоновые автозадачи не докручиваются: один финальный ответ, без лишних вызовов.
+  const autoContinueAllowed = options?.autoContinue !== false;
+  // Сколько результатов инструментов реально вернулось в этой задаче.
   let toolsUsedInTurn = 0;
+  // Любые исполненные инструменты, включая служебные: после служебных тулов
+  // пустой ответ не дожимаем.
+  let toolCallsInTurn = 0;
+  // Хоть один шаг инструментов за ход вернул ошибку (включая текстовые ошибки
+  // web_search/run_command). Не сбрасывается удачным служебным шагом следом.
+  let toolErrorInTurn = false;
   // Битые вызовы (неизвестный инструмент, кривые аргументы): не показываем
   // ошибку пользователю, а возвращаем её модели и просим исправленный вызов.
   let failedCalls = 0;
-  let continuedAfterTool = 0;
 
   // Предела шагов больше нет: агент работает, пока не закончит задачу.
   // Осталась только страховка от бесконечного цикла (модель ходит по кругу).
@@ -1243,7 +1275,7 @@ async function streamAgentChatInner(
       }
     } catch (e: any) {
       if (ctrl.signal.aborted) {
-        callbacks.onDone(lastText, messages);
+        callbacks.onDone(lastText, stripAutoPrompts(messages));
         return;
       }
       callbacks.onRetryEnd?.();
@@ -1297,11 +1329,11 @@ async function streamAgentChatInner(
         }
         callbacks.onError(
           "Контекст переполнен даже после сжатия. Сократи историю или начни новый чат.",
-          messages,
+          stripAutoPrompts(messages),
         );
         return;
       }
-      callbacks.onError(errText, messages);
+      callbacks.onError(errText, stripAutoPrompts(messages));
       return;
     }
 
@@ -1316,7 +1348,10 @@ async function streamAgentChatInner(
         tailRetries++;
         continue;
       }
-      callbacks.onError("Провайдер отклонил запрос с инструментами (HTTP 400). Попробуйте ещё раз.", messages);
+      callbacks.onError(
+        "Провайдер отклонил запрос с инструментами (HTTP 400). Попробуйте ещё раз.",
+        stripAutoPrompts(messages),
+      );
       return;
     }
 
@@ -1396,7 +1431,16 @@ async function streamAgentChatInner(
           return false;
         }
       });
-    if (!r.finished && !callsComplete && !ctrl.signal.aborted && tailRetries < MAX_TAIL_RETRIES) {
+    if (!r.finished && !callsComplete && !ctrl.signal.aborted) {
+      if (!autoContinueAllowed || autoContinueUsed) {
+        // Фоновая автозадача / уже была одна докрутка: не исполняем оборванные
+        // tool_calls и не просим продолжение — отдаём то, что успел сказать.
+        const finalText = r.text || "";
+        pushFinalAssistant(finalText);
+        callbacks.onDone(finalText, stripAutoPrompts(messages));
+        return;
+      }
+      autoContinueUsed = true;
       tailRetries++;
       const tailText = (r.text || "").trim().slice(-200);
       const tailThink = (r.reasoning || "").trim().slice(-200);
@@ -1461,54 +1505,41 @@ async function streamAgentChatInner(
           continue;
         }
       }
-      // ── Автопродолжение после инструментов ──
-      // Если тул уже отработал, а модель ответила одной короткой строкой —
-      // это чаще всего «показывает результат» вместо завершения задачи.
-      // Даём ОДИН шанс довести: просим продолжить по факту вывода.
+      // ── Автодокрутка только по явному признаку незавершённости ──
+      // Решение — в agentContinuation.ts (покрыто тестом «поищи новости»):
+      // пустой ответ после инструмента, открытые todo без ошибки инструмента,
+      // пустой ответ без инструментов. Короткий текст сам по себе не признак.
       const short = (r.text || "").trim();
-      // Хуже пустого ответа ничего нет: tool_result ушёл, а модель промолчала —
-      // раньше в этом случае молча завершали ход.
-      // Если модель уже сказала «готово/создан/сделано» — это финал, а не
-      // прогресс: дожимать её вторым и третьим запросом незачем (лишние
-      // запросы в TPM и ровно то «дёрганье», которого не должно быть).
-      const looksDone =
-        /готово|создан|создал|сделал|сделано|записан|записал|сохран|done|created|written|finished|complete/i.test(short);
-      // Крон не продолжаем на короткий непустой ответ (иначе модель уходит
-      // дожимать промежуточную преамбулу). Но пустой ответ после инструмента —
-      // это не финал: без одного запроса возьмём устаревший lastText прошлого
-      // шага. Для него просим только финальную строку, без «продолжай задачу».
-      const cronEmptyFinal =
-        options?.autoContinue === false &&
-        !short &&
+      const openTodos =
+        autoContinueAllowed &&
+        !autoContinueUsed &&
         toolsUsedInTurn > 0 &&
-        continuedAfterTool < 1;
-      if (
-        ((options?.autoContinue !== false &&
-          toolsUsedInTurn > 0 &&
-          continuedAfterTool < 2 &&
-          short.length < 400 &&
-          !looksDone) ||
-          cronEmptyFinal)
-      ) {
-        continuedAfterTool++;
-        messages.push({ role: "assistant", content: short });
-        messages.push({
-          role: "user",
-          content: cronEmptyFinal
-            ? "[System: Дай итоговый ответ по задаче одной короткой строкой. Не повторяй промежуточные рассуждения.]"
-            : "[System: Продолжи задачу по факту вывода инструмента. Если работа не завершена — выполни следующий шаг. " +
-              "Если всё готово — дай итоговый ответ (что сделано и результат). Не повторяй уже сказанное.]",
-        });
+        short.length > 0 &&
+        !toolErrorInTurn
+          ? await hasOpenTodoItems(turnStartedAt)
+          : false;
+      const decision = decideContinuation({
+        text: short,
+        toolsUsedInTurn,
+        toolCallsInTurn,
+        toolErrorInTurn,
+        autoContinueUsed,
+        openTodos,
+        autoContinueAllowed,
+      });
+      if (decision.continue && decision.prompt) {
+        autoContinueUsed = true;
+        if (decision.includeAssistant && short.length > 0) {
+          messages.push({ role: "assistant", content: short });
+        }
+        messages.push({ role: "user", content: decision.prompt });
         continue;
       }
-      if (!short && toolsUsedInTurn === 0 && tailRetries < 1) {
-        tailRetries++;
-        messages.push({ role: "user", content: "[System: ответ пустой — ответь на вопрос пользователя.]" });
-        continue;
-      }
-      const finalText = r.text || lastText;
+      const finalText = r.text || "";
       pushFinalAssistant(finalText);
-      callbacks.onDone(finalText, messages);
+      // Служебные подсказки остаются только в текущем запросе к модели, но не
+      // уходят в сохраняемую историю/UI как пользовательские сообщения.
+      callbacks.onDone(finalText, stripAutoPrompts(messages));
       return;
     }
 
@@ -1530,7 +1561,7 @@ async function streamAgentChatInner(
         `Агент зациклился: ${repeatCount} раз подряд один и тот же вызов (${r.calls
           .map((c) => c.name)
           .join(", ")}). Остановил, чтобы не выжигать лимит. Уточни задачу — зайду с другого конца.`,
-        messages,
+        stripAutoPrompts(messages),
       );
       return;
     }
@@ -1579,6 +1610,8 @@ async function streamAgentChatInner(
     });
     // Инструмент вызван — принуждение снимаем: дальше модель свободна.
     forceTool = false;
+    toolCallsInTurn += stepResults.length;
+    if (stepResults.some(toolResultIndicatesError)) toolErrorInTurn = true;
     for (const it of stepResults) {
       // Служебные тулы (имя чата, память, todo) — не прогресс задачи:
       // после них короткий ответ не дожимаем «Продолжи задачу». Проверяем
@@ -1614,13 +1647,13 @@ async function streamAgentChatInner(
         lastText ||
         "Остановился: за один ход набралось 500 шагов — похоже, я хожу по кругу. Скажи «продолжай», и я продолжу с этого места.";
       pushFinalAssistant(finalText);
-      callbacks.onDone(finalText, messages);
+      callbacks.onDone(finalText, stripAutoPrompts(messages));
       return;
     }
   }
 
   pushFinalAssistant(lastText);
-  callbacks.onDone(lastText, messages);
+  callbacks.onDone(lastText, stripAutoPrompts(messages));
 }
 
 
