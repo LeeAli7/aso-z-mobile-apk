@@ -52,6 +52,14 @@ const tpmLimits = new Map<string, number>();
 import { anthropicHeaders, isAnthropic, messagesUrl, readAnthropicStream, toAnthropicBody } from "./anthropic";
 import { geminiHeaders, geminiUrl, isGemini, readGeminiStream, toGeminiBody } from "./gemini";
 
+/**
+ * Служебные тулы: меняют состояние самого агента (имя чата, память, список
+ * задач), но не двигают пользовательскую задачу. После них короткий ответ —
+ * это финал, а не «показал результат»; автодокрутка «Продолжи задачу» не нужна.
+ * skill_view/session_search сюда НЕ входят: это чтение материалов по задаче.
+ */
+const SERVICE_TOOLS = new Set(["rename_session", "memory", "memory_snapshot", "todo"]);
+
 export interface ModelInfo {
   /** Уникальный ключ модели (напр. "sys:deepseek-v4-flash-free" или кастомный). */
   modelName: string;
@@ -1568,9 +1576,12 @@ async function streamAgentChatInner(
     // Инструмент вызван — принуждение снимаем: дальше модель свободна.
     forceTool = false;
     for (const it of stepResults) {
-      // rename_session — служебный тул (имя чата), а не прогресс задачи:
-      // после «Связь» с rename_session ход не должен считаться незавершённым.
-      if (toolAllowed(String(it.call.name)) && !/^rename_session$/i.test(String(it.call.name))) toolsUsedInTurn++;
+      // Служебные тулы (имя чата, память, todo) — не прогресс задачи:
+      // после них короткий ответ не дожимаем «Продолжи задачу». Проверяем
+      // каноническое имя и алиасы, чтобы счётчик не зависел от написания.
+      const serviceCall = toolNameCandidates(String(it.call.name))
+        .some((n) => SERVICE_TOOLS.has(n.toLowerCase()));
+      if (toolAllowed(String(it.call.name)) && !serviceCall) toolsUsedInTurn++;
       if (it.ok && /^(write_file|edit_file|apply_patch|multi_edit|notebook_edit)$/i.test(String(it.call.name))) {
         wroteFile = true;
       }
