@@ -14,6 +14,8 @@ import { AccessibilityInfo, Platform, Pressable, ScrollView, Text, TextInput, Vi
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { listMcpServers, addMcpServer, removeMcpServer, setMcpEnabled, toUiMcp, listWebhooks, addWebhook, removeWebhook, toUiWebhooks } from "../core/connectors";
 import { mcpRestart, mcpTools, suspendMcp } from "../core/mcp";
+import { MCP_CATALOG, catalogEntryById, catalogInput, isCatalogServer, type McpCatalogEntry } from "../core/mcpCatalog";
+import { McpCatalogIcon } from "../components/McpCatalogIcon";
 import { redactSecrets } from "../core/security";
 import { AppIcon } from "../design-system/components/AppIcon";
 import Toggle from "../design-system/components/Toggle";
@@ -30,6 +32,7 @@ interface Mcp {
   target: string;
   transport: "stdio" | "http";
   enabled: boolean;
+  catalogId?: string;
 }
 interface Wh { id: string; name: string; events: string }
 
@@ -46,6 +49,12 @@ function initialProbe(m: Mcp): McpProbe {
   if (!m.enabled) return { state: "off" };
   if (m.transport !== "http") return { state: "local" };
   return { state: "idle" };
+}
+
+function catalogForMcp(m: Mcp): McpCatalogEntry | undefined {
+  return catalogEntryById(m.catalogId) ?? MCP_CATALOG.find((e) =>
+    isCatalogServer({ transport: m.transport, target: m.target, catalogId: m.catalogId }, e),
+  );
 }
 
 type DeptKey = "messengers" | "mcp" | "webhooks";
@@ -75,6 +84,9 @@ export function ConnectorsScreen({ navigation }: { navigation: any }) {
   const pendingProbes = useRef<{ all: boolean; ids: Set<string> }>({ all: false, ids: new Set() });
   const mcpAddBusy = useRef(false);
   const [mcpAdding, setMcpAdding] = useState(false);
+  const catalogBusyRef = useRef<Set<string>>(new Set());
+  const [catalogBusy, setCatalogBusy] = useState<Record<string, boolean>>({});
+  const [catalogError, setCatalogError] = useState<string | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -135,6 +147,7 @@ export function ConnectorsScreen({ navigation }: { navigation: any }) {
         target: ui?.target ?? "",
         transport: s.transport,
         enabled: s.enabled,
+        catalogId: s.catalogId,
       };
     });
     setMcp(nextMcp);
@@ -198,6 +211,32 @@ export function ConnectorsScreen({ navigation }: { navigation: any }) {
       if (mountedRef.current) setMcpAdding(false);
     }
   }, [mcpDraft, load]);
+
+  const addFromCatalog = useCallback(async (entry: McpCatalogEntry) => {
+    if (!mcpLoaded || catalogBusyRef.current.has(entry.id)) return;
+    if (mcp.some((m) => isCatalogServer({ transport: m.transport, target: m.target, catalogId: m.catalogId }, entry))) return;
+    catalogBusyRef.current.add(entry.id);
+    if (mountedRef.current) {
+      setCatalogError(null);
+      setCatalogBusy((prev) => ({ ...prev, [entry.id]: true }));
+    }
+    try {
+      const created = await addMcpServer(catalogInput(entry));
+      if (!mountedRef.current) return;
+      await load([created.id]);
+    } catch {
+      if (mountedRef.current) setCatalogError(entry.id);
+    } finally {
+      catalogBusyRef.current.delete(entry.id);
+      if (mountedRef.current) {
+        setCatalogBusy((prev) => {
+          const next = { ...prev };
+          delete next[entry.id];
+          return next;
+        });
+      }
+    }
+  }, [load, mcp, mcpLoaded]);
 
   const delMcp = useCallback(async (id: string) => {
     probeSeq.current[id] = (probeSeq.current[id] ?? 0) + 1;
@@ -321,6 +360,7 @@ export function ConnectorsScreen({ navigation }: { navigation: any }) {
 
         {/* ── MCP-серверы ── */}
         {dept === "mcp" && (
+          <>
           <View style={{ padding: 14, borderRadius: 20, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}>
             {mcp.length === 0 ? (
               <Text style={{ color: theme.dim, fontSize: 12.5, marginBottom: 8 }}>{mcpLoaded ? t("mcp_empty") : t("mcp_loading")}</Text>
@@ -339,10 +379,20 @@ export function ConnectorsScreen({ navigation }: { navigation: any }) {
                 p.state === "local" ? t("mcp_local") : t("mcp_idle");
               const checking = p.state === "checking";
               const rowBusy = checking || !!togglePending[m.id] || toggleBusy.current.has(m.id);
+              const cat = catalogForMcp(m);
               return (
                 <View key={m.id} style={{ paddingVertical: 9, gap: 6, borderBottomWidth: idx < mcp.length - 1 ? 1 : 0, borderBottomColor: theme.border }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusColor }} />
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                    <View style={{ width: 32, height: 32 }}>
+                      {cat ? (
+                        <McpCatalogIcon entry={cat} size={32} borderColor={theme.border} />
+                      ) : (
+                        <View style={{ width: 32, height: 32, borderRadius: 9, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface2, alignItems: "center", justifyContent: "center" }}>
+                          <AppIcon name="box" size={16} color={theme.dim} />
+                        </View>
+                      )}
+                      <View style={{ position: "absolute", right: -3, bottom: -3, width: 11, height: 11, borderRadius: 6, backgroundColor: statusColor, borderWidth: 2, borderColor: theme.surface }} />
+                    </View>
                     <View style={{ flex: 1 }}>
                       <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600" }}>{m.name}</Text>
                       <Text numberOfLines={1} style={{ color: theme.mute, fontSize: 10.5, fontFamily: fonts.mono }}>{redactSecrets(m.target) || "—"}</Text>
@@ -431,6 +481,80 @@ export function ConnectorsScreen({ navigation }: { navigation: any }) {
             <View style={{ height: 8 }} />
             <Button title={t("create")} variant="primary" onPress={addMcp} disabled={mcpAdding || !mcpDraft.name.trim() || !mcpDraft.target.trim()} />
           </View>
+
+          <View style={{ marginTop: 12, padding: 14, borderRadius: 20, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}>
+            <Text style={{ color: theme.text, fontSize: 13.5, fontWeight: "600" }}>{t("mcp_catalog_title")}</Text>
+            <Text style={{ color: theme.mute, fontSize: 11, lineHeight: 15, marginTop: 2, marginBottom: 4 }}>
+              {t("mcp_catalog_sub", {
+                noauth: MCP_CATALOG.filter((e) => e.auth === "none").length,
+                oauth: MCP_CATALOG.filter((e) => e.auth === "oauth").length,
+                runtime: MCP_CATALOG.filter((e) => e.auth === "runtime").length,
+              })}
+            </Text>
+            {MCP_CATALOG.map((entry, idx) => {
+              const added = mcp.some((m) =>
+                isCatalogServer({ transport: m.transport, target: m.target, catalogId: m.catalogId }, entry),
+              );
+              const busy = !!catalogBusy[entry.id];
+              const failed = catalogError === entry.id;
+              const authLabel =
+                entry.auth === "none" ? t("mcp_cat_noauth") :
+                entry.auth === "oauth" ? t("mcp_cat_oauth") :
+                t("mcp_cat_runtime");
+              const authColor =
+                entry.auth === "none" ? theme.ok :
+                entry.auth === "oauth" ? theme.warn :
+                theme.dim;
+              return (
+                <View
+                  key={entry.id}
+                  style={{
+                    paddingVertical: 10,
+                    borderBottomWidth: idx < MCP_CATALOG.length - 1 ? 1 : 0,
+                    borderBottomColor: theme.border,
+                  }}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+                    <McpCatalogIcon entry={entry} size={38} borderColor={theme.border} />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ color: theme.text, fontSize: 13, fontWeight: "600" }}>{entry.name}</Text>
+                      <Text numberOfLines={2} style={{ color: theme.dim, fontSize: 11.5, lineHeight: 15, marginTop: 2 }}>
+                        {t(entry.descKey)}
+                      </Text>
+                      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 8, rowGap: 2, marginTop: 6 }}>
+                        <View style={{ paddingHorizontal: 7, paddingVertical: 3, borderRadius: 99, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface2 }}>
+                          <Text style={{ color: authColor, fontSize: 10.5, fontWeight: "600" }}>{authLabel}</Text>
+                        </View>
+                        {failed ? (
+                          <Text accessibilityLiveRegion="polite" style={{ color: theme.danger, fontSize: 10.5, fontWeight: "600" }}>
+                            {t("mcp_cat_failed")}
+                          </Text>
+                        ) : null}
+                        <Pressable
+                          onPress={() => { if (mcpLoaded && !added && !busy) void addFromCatalog(entry); }}
+                          disabled={!mcpLoaded || added || busy}
+                          hitSlop={{ top: 10, bottom: 10, left: 4, right: 4 }}
+                          style={{ marginLeft: "auto", minHeight: 44, width: 88, paddingHorizontal: 2, alignItems: "center", justifyContent: "center" }}
+                          accessibilityRole="button"
+                          accessibilityState={{ disabled: !mcpLoaded || added || busy }}
+                          accessibilityLabel={
+                            added ? `${entry.name}: ${t("mcp_cat_added")}` :
+                            busy ? `${entry.name}: ${t("mcp_cat_adding")}` :
+                            `${t("mcp_cat_add")}: ${entry.name}`
+                          }
+                        >
+                          <Text style={{ color: !mcpLoaded || added || busy ? theme.mute : theme.accentHi, fontSize: 12, fontWeight: "600" }}>
+                            {added ? t("mcp_cat_added") : busy ? t("mcp_cat_adding") : t("mcp_cat_add")}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+          </>
         )}
 
         {/* ── Вебхуки ── */}

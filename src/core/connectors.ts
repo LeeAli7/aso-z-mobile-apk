@@ -18,6 +18,8 @@ export interface McpServer {
   args?: string[];
   url?: string;
   headers?: Record<string, string>;
+  /** id записи встроенного каталога (если сервер добавлен из него). */
+  catalogId?: string;
   enabled: boolean;
   createdAt: number;
 }
@@ -135,6 +137,12 @@ export async function addMcpServer(s: Omit<McpServer, "id" | "createdAt" | "enab
   assertMcpWritable();
   return withMcpLock(async () => {
     const list = await listMcpServers();
+    // Один тап из каталога идемпотентен: параллельный/повторный вызов
+    // возвращает уже добавленный сервер, не создавая дубль.
+    if (s.catalogId) {
+      const existing = list.find((x) => x.catalogId === s.catalogId);
+      if (existing) return existing;
+    }
     const created: McpServer = {
       id: genId("m"),
       name: s.name.trim() || "MCP",
@@ -143,6 +151,7 @@ export async function addMcpServer(s: Omit<McpServer, "id" | "createdAt" | "enab
       args: s.args,
       url: s.url,
       headers: s.headers,
+      catalogId: s.catalogId,
       enabled: s.enabled !== false,
       createdAt: Date.now(),
     };
